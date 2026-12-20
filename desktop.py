@@ -25,5 +25,6 @@ if __name__ == "__main__":
         width=1000,
         height=760,
         min_size=(700, 500),
+        text_select=True,
     )
     webview.start()

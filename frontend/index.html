@@ -71,8 +71,9 @@
             derselben Seite vorkommen. Mit "Wortanfänge mitsuchen" findet z. B. "surreal" auch
             "surrealistisch"/"surrealism". Mit "Nur Dateiname/Titel durchsuchen" wird der
             Volltext übersprungen und nur im Titel/Dateinamen gesucht. Mit "Alle Fundstellen
-            zeigen" erscheinen bis zu 30 Fundstellen pro Dokument, gruppiert unter diesem einen
-            Dokument, statt nur die beste. Es gibt (noch)
+            zeigen" erscheinen alle Fundstellen eines Dokuments gruppiert unter diesem einen
+            Dokument statt nur die beste, bis zum einstellbaren Limit pro Dokument (Dokumente
+            mit vielen Fundstellen lassen sich einklappen). Es gibt (noch)
             keine Wortstamm-Suche, Fuzzy-Suche, Phrasensuche oder ODER-Verknüpfung.</span>
         </span>
       </h2>
@@ -87,6 +88,15 @@
       <label class="setting-row">
         <input type="checkbox" id="showAllMatchesToggle">
         Alle Fundstellen zeigen (statt nur die beste pro Dokument)
+      </label>
+      <label class="setting-row" id="maxMatchesRow" hidden>
+        Limit pro Dokument:
+        <select id="maxMatchesSelect">
+          <option value="10">10</option>
+          <option value="30">30</option>
+          <option value="100">100</option>
+          <option value="0">unbegrenzt</option>
+        </select>
       </label>
     </div>
   </section>

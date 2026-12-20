@@ -29,7 +29,12 @@ CONN.commit()
 JOB_LOCK = threading.Lock()
 JOB_STATE = {"scanning": False, "last_scan": None, "ocr_running": set()}
 
-DEFAULT_SETTINGS = {"prefix_search": "0", "show_all_matches": "0", "filename_only": "0"}
+DEFAULT_SETTINGS = {
+    "prefix_search": "0",
+    "show_all_matches": "0",
+    "filename_only": "0",
+    "max_matches_per_doc": "30",
+}
 
 
 class TagBody(BaseModel):
@@ -168,7 +173,9 @@ def search(
 
     results = []
     show_all = _get_setting("show_all_matches") == "1"
-    max_matches_per_doc = 30 if show_all else 1
+    raw_limit = _get_setting("max_matches_per_doc")
+    per_doc_limit = int(raw_limit) if raw_limit.isdigit() else 30
+    max_matches_per_doc = (per_doc_limit or 100_000) if show_all else 1
     max_documents = 50
 
     if q.strip() and _get_setting("filename_only") == "1":
@@ -203,7 +210,7 @@ def search(
             """SELECT document_id, page_number,
                       snippet(pages_fts, 0, '<mark>', '</mark>', '…', 14) AS snippet,
                       bm25(pages_fts) AS rank
-               FROM pages_fts WHERE pages_fts MATCH ? ORDER BY rank LIMIT 2000""",
+               FROM pages_fts WHERE pages_fts MATCH ? ORDER BY rank LIMIT 8000""",
             (fts_query,),
         ).fetchall()
         doc_order: list = []

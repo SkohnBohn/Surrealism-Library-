@@ -6,6 +6,9 @@ const resultsEl = document.getElementById("results");
 const prefixSearchToggle = document.getElementById("prefixSearchToggle");
 const filenameOnlyToggle = document.getElementById("filenameOnlyToggle");
 const showAllMatchesToggle = document.getElementById("showAllMatchesToggle");
+const maxMatchesRow = document.getElementById("maxMatchesRow");
+const maxMatchesSelect = document.getElementById("maxMatchesSelect");
+const COLLAPSE_THRESHOLD = 5;
 
 let debounceTimer = null;
 let statusPollTimer = null;
@@ -134,6 +137,8 @@ async function refreshHome() {
   prefixSearchToggle.checked = settings.prefix_search === "1";
   filenameOnlyToggle.checked = settings.filename_only === "1";
   showAllMatchesToggle.checked = settings.show_all_matches === "1";
+  maxMatchesSelect.value = settings.max_matches_per_doc || "30";
+  maxMatchesRow.hidden = !showAllMatchesToggle.checked;
 }
 
 function wireSettingToggle(toggle, key) {
@@ -149,6 +154,19 @@ function wireSettingToggle(toggle, key) {
 wireSettingToggle(prefixSearchToggle, "prefix_search");
 wireSettingToggle(filenameOnlyToggle, "filename_only");
 wireSettingToggle(showAllMatchesToggle, "show_all_matches");
+
+showAllMatchesToggle.addEventListener("change", () => {
+  maxMatchesRow.hidden = !showAllMatchesToggle.checked;
+});
+
+maxMatchesSelect.addEventListener("change", async () => {
+  await api("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: "max_matches_per_doc", value: maxMatchesSelect.value }),
+  });
+  if (document.getElementById("view-search").classList.contains("active")) runSearch();
+});
 
 [scanBtn, scanBtnHome].forEach(btn => btn.addEventListener("click", async () => {
   await api("/api/scan", { method: "POST" });
@@ -224,10 +242,16 @@ function renderResults(results) {
     resultsEl.innerHTML = '<div class="empty">Keine Treffer.</div>';
     return;
   }
-  resultsEl.innerHTML = results.map(r => `
+  resultsEl.innerHTML = results.map(r => {
+    const collapsible = r.matches.length > 1;
+    const collapsed = r.matches.length > COLLAPSE_THRESHOLD;
+    return `
     <div class="result" data-id="${r.id}">
       <div class="result-head">
-        <div class="result-title filename-text" data-action="open">${escapeHtml(filenameStem(r.filename))}</div>
+        <div>
+          ${collapsible ? `<span class="result-collapse" data-action="toggle-collapse">${collapsed ? "▸" : "▾"}</span>` : ""}
+          <span class="result-title filename-text" data-action="open">${escapeHtml(filenameStem(r.filename))}</span>
+        </div>
         <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Klicken zum Ändern">${READ_LABELS[r.read_status]}</span>
       </div>
       <div class="result-meta">
@@ -239,7 +263,7 @@ function renderResults(results) {
         <button data-action="confirm-rename">✓</button>
         <button data-action="cancel-rename">✕</button>
       </div>
-      ${r.matches.length ? `<div class="match-list">
+      ${r.matches.length ? `<div class="match-list" ${collapsed ? "hidden" : ""}>
         ${r.matches.map(m => `
           <div class="match-row">
             <span class="match-page">Seite ${m.page}</span>
@@ -255,7 +279,8 @@ function renderResults(results) {
         </span>
       </div>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 async function runSearch() {
@@ -285,6 +310,10 @@ resultsEl.addEventListener("click", async (e) => {
 
   if (action === "open") {
     await api(`/api/documents/${id}/open`, { method: "POST" });
+  } else if (action === "toggle-collapse") {
+    const matchList = docEl.querySelector(".match-list");
+    matchList.hidden = !matchList.hidden;
+    e.target.textContent = matchList.hidden ? "▸" : "▾";
   } else if (action === "cycle-read") {
     const next = nextReadStatus(e.target.classList.contains("read-unread") ? "unread"
       : e.target.classList.contains("read-partial") ? "partial" : "read");

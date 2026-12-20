@@ -25,7 +25,13 @@ pywebview), Original-PDFs bleiben in ihrem bestehenden Finder-Ordner.
 
 - **Übersicht**: Startscreen mit Kennzahlen (gesamt/ungelesen/teils/gelesen),
   Ordner-Info + Scan-Button, OCR-Status und den Sucheinstellungen. Ein Klick
-  auf eine Kachel springt gefiltert in die Suche.
+  auf eine Kachel springt gefiltert in die Suche. Mit `Cmd+←`/`Cmd+→`
+  zwischen Übersicht und Suche vor-/zurückspringen (wie Browser-Historie).
+- **Mehrere Ordner**: Das kleine "+" im Ordner-Panel fügt einen weiteren
+  PDF-Ordner hinzu, der ab dem nächsten Scan mit durchsucht wird.
+- **OCR für alle**: Im OCR-Panel der Übersicht startet "OCR für alle starten"
+  die Texterkennung lokal für alle Dokumente, die sie brauchen, in einem
+  Rutsch (statt einzeln in der Suche).
 - **Suche**: Volltextsuche über alle indexierten PDFs, mit Hervorhebung der
   Treffer und Seitenangabe. Ein Klick auf einen Titel öffnet die Datei in
   Preview (oder deinem Standard-PDF-Viewer). Oben filterbar nach Tag und

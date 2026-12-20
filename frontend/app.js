@@ -25,13 +25,34 @@ function escapeHtml(s) {
   }[c]));
 }
 
-// ---------- view switching ----------
+// ---------- view switching + Cmd+Left/Right history ----------
+let viewHistory = ["home"];
+let viewHistoryIndex = 0;
+let navigatingHistory = false;
+
 function showView(name) {
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === name));
+  if (!navigatingHistory && viewHistory[viewHistoryIndex] !== name) {
+    viewHistory = viewHistory.slice(0, viewHistoryIndex + 1);
+    viewHistory.push(name);
+    viewHistoryIndex = viewHistory.length - 1;
+  }
   if (name === "home") refreshHome();
   if (name === "search") runSearch();
 }
+
+window.addEventListener("keydown", (e) => {
+  if (!e.metaKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  e.preventDefault();
+  const delta = e.key === "ArrowLeft" ? -1 : 1;
+  const nextIndex = viewHistoryIndex + delta;
+  if (nextIndex < 0 || nextIndex >= viewHistory.length) return;
+  viewHistoryIndex = nextIndex;
+  navigatingHistory = true;
+  showView(viewHistory[viewHistoryIndex]);
+  navigatingHistory = false;
+});
 
 document.querySelectorAll(".tab").forEach(tab => {
   tab.addEventListener("click", () => showView(tab.dataset.view));
@@ -57,7 +78,9 @@ async function refreshHome() {
   document.getElementById("tile-unread").textContent = s.read_counts.unread;
   document.getElementById("tile-partial").textContent = s.read_counts.partial;
   document.getElementById("tile-read").textContent = s.read_counts.read;
-  document.getElementById("pdf-folder-path").textContent = s.pdf_folder;
+  const { folders } = await api("/api/folders");
+  document.getElementById("folderList").innerHTML = folders
+    .map(f => `<div class="folder-row"><code>${escapeHtml(f)}</code></div>`).join("");
   document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokument(e) brauchen OCR`;
   const info = document.getElementById("scan-info");
   if (s.scanning) {
@@ -67,14 +90,17 @@ async function refreshHome() {
   } else {
     info.textContent = "";
   }
-  if (s.scanning && !statusPollTimer) {
+  const ocrInfo = document.getElementById("ocr-info");
+  ocrInfo.textContent = s.ocr_running.length ? `OCR läuft gerade für ${s.ocr_running.length} Dokument(e)…` : "";
+
+  if ((s.scanning || s.ocr_running.length) && !statusPollTimer) {
     statusPollTimer = setInterval(async () => {
       const latest = await api("/api/status");
-      if (!latest.scanning) {
+      if (!latest.scanning && !latest.ocr_running.length) {
         clearInterval(statusPollTimer);
         statusPollTimer = null;
-        refreshHome();
       }
+      refreshHome();
     }, 1500);
   }
 
@@ -94,6 +120,47 @@ prefixSearchToggle.addEventListener("change", async () => {
   await api("/api/scan", { method: "POST" });
   refreshHome();
 }));
+
+document.getElementById("ocrBatchBtn").addEventListener("click", async () => {
+  await api("/api/ocr/batch", { method: "POST" });
+  refreshHome();
+});
+
+const addFolderBtn = document.getElementById("addFolderBtn");
+const addFolderBox = document.getElementById("addFolderBox");
+const newFolderInput = document.getElementById("newFolderInput");
+
+addFolderBtn.addEventListener("click", () => {
+  addFolderBox.hidden = false;
+  addFolderBtn.hidden = true;
+  newFolderInput.focus();
+});
+
+addFolderBox.addEventListener("click", async (e) => {
+  const action = e.target.dataset.action;
+  if (action === "cancel-folder") {
+    addFolderBox.hidden = true;
+    addFolderBtn.hidden = false;
+    newFolderInput.value = "";
+  } else if (action === "confirm-folder") {
+    const path = newFolderInput.value.trim();
+    if (!path) return;
+    await api("/api/folders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path }),
+    });
+    newFolderInput.value = "";
+    addFolderBox.hidden = true;
+    addFolderBtn.hidden = false;
+    refreshHome();
+  }
+});
+
+newFolderInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") addFolderBox.querySelector('[data-action="confirm-folder"]').click();
+  if (e.key === "Escape") addFolderBox.querySelector('[data-action="cancel-folder"]').click();
+});
 
 // ---------- search ----------
 async function refreshTags() {

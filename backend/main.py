@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import db, indexer, ocr, rename as rename_mod
+from . import config as config_mod
 from .config import load_config, PROJECT_ROOT
 
 app = FastAPI(title="Surrealismus-Bibliothek")
@@ -41,6 +42,10 @@ class RenameBody(BaseModel):
     filename: str
 
 
+class FolderBody(BaseModel):
+    path: str
+
+
 def _get_setting(key: str) -> str:
     row = CONN.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     return row["value"] if row else DEFAULT_SETTINGS.get(key, "")
@@ -68,6 +73,21 @@ def _sanitize_fts_query(q: str, prefix: bool = False) -> str:
     return " ".join(escaped)
 
 
+@app.get("/api/folders")
+def list_folders():
+    return {"folders": [str(f) for f in CONFIG["pdf_folders"]]}
+
+
+@app.post("/api/folders")
+def add_folder(body: FolderBody):
+    path = Path(body.path).expanduser().resolve()
+    if not path.exists() or not path.is_dir():
+        raise HTTPException(400, "Ordner existiert nicht oder ist kein Verzeichnis")
+    folders = config_mod.add_pdf_folder(str(path))
+    CONFIG["pdf_folders"] = [Path(f).expanduser().resolve() for f in folders]
+    return {"folders": [str(f) for f in CONFIG["pdf_folders"]]}
+
+
 @app.get("/api/status")
 def get_status():
     total = CONN.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"]
@@ -86,7 +106,7 @@ def get_status():
         "scanning": JOB_STATE["scanning"],
         "last_scan": JOB_STATE["last_scan"],
         "ocr_running": list(JOB_STATE["ocr_running"]),
-        "pdf_folder": str(CONFIG["pdf_folder"]),
+        "pdf_folders": [str(f) for f in CONFIG["pdf_folders"]],
     }
 
 
@@ -96,7 +116,7 @@ def _run_scan():
             return
         JOB_STATE["scanning"] = True
     try:
-        result = indexer.scan_folder(CONN, CONFIG["pdf_folder"])
+        result = indexer.scan_folder(CONN, CONFIG["pdf_folders"])
         JOB_STATE["last_scan"] = result
     finally:
         JOB_STATE["scanning"] = False
@@ -265,6 +285,23 @@ def trigger_ocr(doc_id: int, background_tasks: BackgroundTasks):
     CONN.commit()
     background_tasks.add_task(_run_ocr_job, doc_id, Path(row["path"]))
     return {"status": "started"}
+
+
+@app.post("/api/ocr/batch")
+def trigger_ocr_batch(background_tasks: BackgroundTasks):
+    rows = CONN.execute(
+        "SELECT id, path FROM documents WHERE ocr_status IN ('needed', 'failed')"
+    ).fetchall()
+    triggered = []
+    for row in rows:
+        doc_id = row["id"]
+        if doc_id in JOB_STATE["ocr_running"]:
+            continue
+        CONN.execute("UPDATE documents SET ocr_status = 'running' WHERE id = ?", (doc_id,))
+        triggered.append(doc_id)
+        background_tasks.add_task(_run_ocr_job, doc_id, Path(row["path"]))
+    CONN.commit()
+    return {"triggered": triggered}
 
 
 @app.patch("/api/documents/{doc_id}/read-status")

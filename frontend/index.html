@@ -36,8 +36,16 @@
 
     <div class="panel">
       <h2>Ordner</h2>
+      <div id="folderList" class="folder-list"></div>
       <div class="panel-row">
-        <code id="pdf-folder-path">–</code>
+        <div class="add-folder">
+          <button id="addFolderBtn" class="plus-btn" title="Weiteren Ordner hinzufügen" type="button">+</button>
+          <div id="addFolderBox" class="add-folder-box" hidden>
+            <input type="text" id="newFolderInput" placeholder="/Pfad/zum/Ordner">
+            <button data-action="confirm-folder">✓</button>
+            <button data-action="cancel-folder">✕</button>
+          </div>
+        </div>
         <button id="scanBtnHome">Ordner scannen</button>
       </div>
       <div class="muted" id="scan-info"></div>
@@ -47,18 +55,28 @@
       <h2>OCR</h2>
       <div class="panel-row">
         <span id="ocr-count">0 Dokumente brauchen OCR</span>
-        <button data-action="goto-search" data-filter="ocr_status=needed">Anzeigen</button>
+        <div class="panel-row-buttons">
+          <button data-action="goto-search" data-filter="ocr_status=needed">Anzeigen</button>
+          <button id="ocrBatchBtn">OCR für alle starten</button>
+        </div>
       </div>
+      <div class="muted" id="ocr-info"></div>
     </div>
 
     <div class="panel">
-      <h2>Sucheinstellungen</h2>
+      <h2>Sucheinstellungen
+        <span class="info-icon" tabindex="0">ⓘ
+          <span class="tooltip">Groß-/Kleinschreibung und Akzente (é, è, ä …) werden immer
+            automatisch ignoriert. Mehrere Wörter werden per UND verknüpft — alle müssen auf
+            derselben Seite vorkommen. Mit "Wortanfänge mitsuchen" findet z. B. "surreal" auch
+            "surrealistisch"/"surrealism". Es gibt (noch) keine Wortstamm-Suche, Fuzzy-Suche,
+            Phrasensuche oder ODER-Verknüpfung.</span>
+        </span>
+      </h2>
       <label class="setting-row">
         <input type="checkbox" id="prefixSearchToggle">
         Wortanfänge mitsuchen (z. B. "surreal" findet auch "surrealistisch")
       </label>
-      <div class="muted">Groß-/Kleinschreibung und französische/deutsche Akzente (é, è, ä …)
-        werden immer automatisch ignoriert.</div>
     </div>
   </section>
 

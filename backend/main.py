@@ -20,6 +20,12 @@ CONFIG = load_config()
 CONN = db.get_connection()
 db.init_db(CONN)
 
+# OCR jobs are tracked only in memory (JOB_STATE), so a "running" status left
+# over from before a restart can never actually finish; reset it so it can be
+# retried instead of appearing stuck forever.
+CONN.execute("UPDATE documents SET ocr_status = 'needed' WHERE ocr_status = 'running'")
+CONN.commit()
+
 JOB_LOCK = threading.Lock()
 JOB_STATE = {"scanning": False, "last_scan": None, "ocr_running": set()}
 

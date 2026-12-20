@@ -77,6 +77,23 @@ document.body.addEventListener("click", (e) => {
   showView("search");
 });
 
+function ensureStatusPoll(s) {
+  if ((s.scanning || s.ocr_running.length) && !statusPollTimer) {
+    statusPollTimer = setInterval(async () => {
+      const latest = await api("/api/status");
+      if (!latest.scanning && !latest.ocr_running.length) {
+        clearInterval(statusPollTimer);
+        statusPollTimer = null;
+      }
+      if (document.getElementById("view-search").classList.contains("active")) {
+        runSearch();
+      } else {
+        refreshHome();
+      }
+    }, 1500);
+  }
+}
+
 // ---------- home ----------
 async function refreshHome() {
   const s = await api("/api/status");
@@ -111,16 +128,7 @@ async function refreshHome() {
     ocrInfo.innerHTML = "";
   }
 
-  if ((s.scanning || s.ocr_running.length) && !statusPollTimer) {
-    statusPollTimer = setInterval(async () => {
-      const latest = await api("/api/status");
-      if (!latest.scanning && !latest.ocr_running.length) {
-        clearInterval(statusPollTimer);
-        statusPollTimer = null;
-      }
-      refreshHome();
-    }, 1500);
-  }
+  ensureStatusPoll(s);
 
   const settings = await api("/api/settings");
   prefixSearchToggle.checked = settings.prefix_search === "1";
@@ -253,6 +261,7 @@ async function runSearch() {
   if (ocrStatusFilter) params.set("ocr_status", ocrStatusFilter);
   const { results } = await api("/api/search?" + params.toString());
   renderResults(results);
+  if (!statusPollTimer) ensureStatusPoll(await api("/api/status"));
 }
 
 queryInput.addEventListener("input", () => {

@@ -21,6 +21,10 @@ async function api(path, options) {
   return res.json();
 }
 
+function filenameStem(filename) {
+  return filename.replace(/\.pdf$/i, "");
+}
+
 function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -215,11 +219,11 @@ function renderResults(results) {
   resultsEl.innerHTML = results.map(r => `
     <div class="result" data-id="${r.id}">
       <div class="result-head">
-        <div class="result-title" data-action="open">${escapeHtml(r.title)}</div>
+        <div class="result-title filename-text" data-action="open">${escapeHtml(filenameStem(r.filename))}</div>
         <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Klicken zum Ändern">${READ_LABELS[r.read_status]}</span>
       </div>
       <div class="result-meta">
-        <span class="filename-text">${escapeHtml(r.filename)}</span>${r.page ? ` · Seite ${r.page}` : ""}
+        ${r.page ? `Seite ${r.page} · ` : ""}
         <span class="rename-link" data-action="start-rename">umbenennen</span>
       </div>
       <div class="rename-box" hidden>
@@ -302,7 +306,7 @@ resultsEl.addEventListener("click", async (e) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ filename: input.value }),
     });
-    docEl.querySelector(".filename-text").textContent = filename;
+    docEl.querySelector(".result-title").textContent = filenameStem(filename);
     docEl.querySelector(".rename-box").hidden = true;
     docEl.querySelector(".rename-link").hidden = false;
   }

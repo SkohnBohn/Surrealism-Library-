@@ -29,6 +29,18 @@ def _year_from_metadata(meta: dict) -> str:
     return ""
 
 
+_OWN_FORMAT = re.compile(r"^.+\(\d{4}\):\s*(?P<rest>.+)$")
+
+
+def _is_plausible_title(title: str) -> bool:
+    return len(title) >= 4 and any(c.isalpha() for c in title)
+
+
+def _title_from_current_name(stem: str) -> str:
+    m = _OWN_FORMAT.match(stem)
+    return m.group("rest") if m else stem
+
+
 def suggest_filename(path: Path) -> str:
     doc = fitz.open(path)
     try:
@@ -37,7 +49,8 @@ def suggest_filename(path: Path) -> str:
         doc.close()
 
     author = _split_author(meta.get("author", "") or "")
-    title = (meta.get("title", "") or "").strip() or path.stem
+    meta_title = (meta.get("title", "") or "").strip()
+    title = meta_title if _is_plausible_title(meta_title) else _title_from_current_name(path.stem)
     year = _year_from_metadata(meta)
 
     if author and year:

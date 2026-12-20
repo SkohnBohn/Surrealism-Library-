@@ -266,8 +266,8 @@ function renderResults(results) {
       ${r.matches.length ? `<div class="match-list" ${collapsed ? "hidden" : ""}>
         ${r.matches.map(m => `
           <div class="match-row">
-            <span class="match-page">Seite ${m.page}</span>
-            <div class="match-snippet" data-action="expand-snippet" data-page="${m.page}" data-expanded="0">${m.snippet}</div>
+            <span class="match-page" data-action="expand-snippet" data-page="${m.page}" data-expanded="0" title="Klicken für mehr Kontext">Seite ${m.page}</span>
+            <div class="match-snippet">${m.snippet}</div>
           </div>
         `).join("")}
       </div>` : ""}
@@ -341,16 +341,17 @@ resultsEl.addEventListener("click", async (e) => {
       actionEl.textContent = "OCR fehlgeschlagen – erneut";
     }
   } else if (action === "expand-snippet") {
+    const snippetEl = actionEl.closest(".match-row").querySelector(".match-snippet");
     if (actionEl.dataset.expanded === "1") {
-      actionEl.innerHTML = actionEl.dataset.compact;
+      snippetEl.innerHTML = actionEl.dataset.compact;
       actionEl.dataset.expanded = "0";
       return;
     }
-    actionEl.dataset.compact = actionEl.innerHTML;
+    actionEl.dataset.compact = snippetEl.innerHTML;
     const { snippet } = await api(
       `/api/documents/${id}/snippet?page=${actionEl.dataset.page}&q=${encodeURIComponent(queryInput.value)}`
     );
-    actionEl.innerHTML = snippet;
+    snippetEl.innerHTML = snippet;
     actionEl.dataset.expanded = "1";
   } else if (action === "start-rename") {
     const box = docEl.querySelector(".rename-box");

@@ -267,7 +267,7 @@ function renderResults(results) {
         ${r.matches.map(m => `
           <div class="match-row">
             <span class="match-page">Seite ${m.page}</span>
-            <div class="match-snippet">${m.snippet}</div>
+            <div class="match-snippet" data-action="expand-snippet" data-page="${m.page}" data-expanded="0">${m.snippet}</div>
           </div>
         `).join("")}
       </div>` : ""}
@@ -303,9 +303,10 @@ queryInput.addEventListener("input", () => {
 tagFilter.addEventListener("change", runSearch);
 
 resultsEl.addEventListener("click", async (e) => {
-  const action = e.target.dataset.action;
-  if (!action) return;
-  const docEl = e.target.closest(".result");
+  const actionEl = e.target.closest("[data-action]");
+  if (!actionEl) return;
+  const action = actionEl.dataset.action;
+  const docEl = actionEl.closest(".result");
   const id = docEl.dataset.id;
 
   if (action === "open") {
@@ -313,29 +314,49 @@ resultsEl.addEventListener("click", async (e) => {
   } else if (action === "toggle-collapse") {
     const matchList = docEl.querySelector(".match-list");
     matchList.hidden = !matchList.hidden;
-    e.target.textContent = matchList.hidden ? "▸" : "▾";
+    actionEl.textContent = matchList.hidden ? "▸" : "▾";
   } else if (action === "cycle-read") {
-    const next = nextReadStatus(e.target.classList.contains("read-unread") ? "unread"
-      : e.target.classList.contains("read-partial") ? "partial" : "read");
+    const next = nextReadStatus(actionEl.classList.contains("read-unread") ? "unread"
+      : actionEl.classList.contains("read-partial") ? "partial" : "read");
     await api(`/api/documents/${id}/read-status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
-    e.target.className = `read-badge read-${next}`;
-    e.target.textContent = READ_LABELS[next];
+    actionEl.className = `read-badge read-${next}`;
+    actionEl.textContent = READ_LABELS[next];
   } else if (action === "remove-tag") {
-    await api(`/api/documents/${id}/tags/${encodeURIComponent(e.target.dataset.tag)}`, { method: "DELETE" });
+    await api(`/api/documents/${id}/tags/${encodeURIComponent(actionEl.dataset.tag)}`, { method: "DELETE" });
     runSearch();
     refreshTags();
   } else if (action === "ocr") {
-    if (!e.target.textContent.trim()) return;
-    await api(`/api/documents/${id}/ocr`, { method: "POST" });
+    if (!actionEl.textContent.trim()) return;
+    actionEl.className = "ocr-badge ocr-running";
+    actionEl.textContent = "OCR läuft…";
+    try {
+      await api(`/api/documents/${id}/ocr`, { method: "POST" });
+      ensureStatusPoll(await api("/api/status"));
+    } catch (err) {
+      actionEl.className = "ocr-badge ocr-failed";
+      actionEl.textContent = "OCR fehlgeschlagen – erneut";
+    }
+  } else if (action === "expand-snippet") {
+    if (actionEl.dataset.expanded === "1") {
+      actionEl.innerHTML = actionEl.dataset.compact;
+      actionEl.dataset.expanded = "0";
+      return;
+    }
+    actionEl.dataset.compact = actionEl.innerHTML;
+    const { snippet } = await api(
+      `/api/documents/${id}/snippet?page=${actionEl.dataset.page}&q=${encodeURIComponent(queryInput.value)}`
+    );
+    actionEl.innerHTML = snippet;
+    actionEl.dataset.expanded = "1";
   } else if (action === "start-rename") {
     const box = docEl.querySelector(".rename-box");
     const input = box.querySelector(".rename-input");
     box.hidden = false;
-    e.target.hidden = true;
+    actionEl.hidden = true;
     const { suggested_filename } = await api(`/api/documents/${id}/rename-suggestion`);
     input.value = suggested_filename;
     input.focus();

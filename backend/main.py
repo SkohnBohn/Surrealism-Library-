@@ -283,6 +283,20 @@ def search(
     return {"results": results}
 
 
+@app.get("/api/documents/{doc_id}/snippet")
+def expanded_snippet(doc_id: int, page: int, q: str):
+    prefix = _get_setting("prefix_search") == "1"
+    fts_query = _sanitize_fts_query(q, prefix=prefix)
+    row = CONN.execute(
+        """SELECT snippet(pages_fts, 0, '<mark>', '</mark>', '…', 60) AS snippet
+           FROM pages_fts WHERE pages_fts MATCH ? AND document_id = ? AND page_number = ?""",
+        (fts_query, doc_id, page),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "not found")
+    return {"snippet": row["snippet"]}
+
+
 @app.get("/api/tags")
 def list_tags():
     rows = CONN.execute(

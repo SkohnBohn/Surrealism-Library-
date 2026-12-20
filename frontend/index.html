@@ -6,18 +6,77 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1>Surrealismus-Bibliothek</h1>
-    <div class="status" id="status"></div>
-  </header>
+  <nav class="topnav">
+    <div class="brand">Surrealismus-Bibliothek</div>
+    <div class="tabs">
+      <button class="tab" data-view="home">Übersicht</button>
+      <button class="tab" data-view="search">Suche</button>
+    </div>
+  </nav>
 
-  <div class="searchbar">
-    <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
-    <select id="tagFilter"><option value="">alle Tags</option></select>
-    <button id="scanBtn">Ordner scannen</button>
-  </div>
+  <section id="view-home" class="view">
+    <div class="tiles">
+      <div class="tile" data-action="goto-search" data-filter="">
+        <div class="tile-number" id="tile-total">–</div>
+        <div class="tile-label">Dokumente insgesamt</div>
+      </div>
+      <div class="tile" data-action="goto-search" data-filter="read_status=unread">
+        <div class="tile-number" id="tile-unread">–</div>
+        <div class="tile-label">ungelesen</div>
+      </div>
+      <div class="tile" data-action="goto-search" data-filter="read_status=partial">
+        <div class="tile-number" id="tile-partial">–</div>
+        <div class="tile-label">teils gelesen</div>
+      </div>
+      <div class="tile" data-action="goto-search" data-filter="read_status=read">
+        <div class="tile-number" id="tile-read">–</div>
+        <div class="tile-label">gelesen</div>
+      </div>
+    </div>
 
-  <main id="results"></main>
+    <div class="panel">
+      <h2>Ordner</h2>
+      <div class="panel-row">
+        <code id="pdf-folder-path">–</code>
+        <button id="scanBtnHome">Ordner scannen</button>
+      </div>
+      <div class="muted" id="scan-info"></div>
+    </div>
+
+    <div class="panel">
+      <h2>OCR</h2>
+      <div class="panel-row">
+        <span id="ocr-count">0 Dokumente brauchen OCR</span>
+        <button data-action="goto-search" data-filter="ocr_status=needed">Anzeigen</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Sucheinstellungen</h2>
+      <label class="setting-row">
+        <input type="checkbox" id="prefixSearchToggle">
+        Wortanfänge mitsuchen (z. B. "surreal" findet auch "surrealistisch")
+      </label>
+      <div class="muted">Groß-/Kleinschreibung und französische/deutsche Akzente (é, è, ä …)
+        werden immer automatisch ignoriert.</div>
+    </div>
+  </section>
+
+  <section id="view-search" class="view">
+    <div class="searchbar">
+      <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
+      <select id="tagFilter"><option value="">alle Tags</option></select>
+      <button id="scanBtn">Ordner scannen</button>
+    </div>
+    <div class="filter-row" id="readFilterRow">
+      <button class="pill active" data-read-status="">alle</button>
+      <button class="pill" data-read-status="unread">ungelesen</button>
+      <button class="pill" data-read-status="partial">teils gelesen</button>
+      <button class="pill" data-read-status="read">gelesen</button>
+    </div>
+
+    <main id="results"></main>
+  </section>
 
 <script src="app.js"></script>
 </body>

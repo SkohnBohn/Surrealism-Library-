@@ -23,9 +23,22 @@ pywebview), Original-PDFs bleiben in ihrem bestehenden Finder-Ordner.
 
 ## Benutzung
 
+- **Übersicht**: Startscreen mit Kennzahlen (gesamt/ungelesen/teils/gelesen),
+  Ordner-Info + Scan-Button, OCR-Status und den Sucheinstellungen. Ein Klick
+  auf eine Kachel springt gefiltert in die Suche.
 - **Suche**: Volltextsuche über alle indexierten PDFs, mit Hervorhebung der
   Treffer und Seitenangabe. Ein Klick auf einen Titel öffnet die Datei in
-  Preview (oder deinem Standard-PDF-Viewer).
+  Preview (oder deinem Standard-PDF-Viewer). Oben filterbar nach Tag und
+  Lesestatus.
+- **Lesestatus**: Jedes Dokument hat einen Status ungelesen/teils
+  gelesen/gelesen. Ein Klick auf den Badge schaltet zum nächsten Status
+  weiter. Über die Filter-Pillen in der Suche lässt sich z. B. nur nach
+  bereits gelesenen Papern suchen.
+- **Umbenennen**: "umbenennen" bei einem Treffer schlägt anhand der
+  PDF-Metadaten (Autor, Titel, Jahr) einen Dateinamen im Format
+  `Nachname, Vorname (Jahr): Titel.pdf` vor. Der Vorschlag ist frei editierbar,
+  bevor er bestätigt wird; erst dann wird die Datei im Ordner umbenannt.
+  Fehlen Metadaten, wird der aktuelle Dateiname als Ausgangspunkt genutzt.
 - **Tags**: Über "+ tag" an jedem Dokument manuell vergeben. Ein Tag gilt
   immer für das gesamte PDF, nicht für die einzelne Textstelle/Seite des
   Suchtreffers — über das Dropdown oben nach Tag filterbar.
@@ -37,6 +50,24 @@ pywebview), Original-PDFs bleiben in ihrem bestehenden Finder-Ordner.
 - **Erneut scannen**: Button "Ordner scannen" erkennt neue, geänderte und
   gelöschte Dateien (über Dateigröße + Änderungsdatum) und indexiert nur
   das Nötige neu.
+
+## Wie die Volltextsuche funktioniert
+
+- **Groß-/Kleinschreibung**: spielt keine Rolle, wird immer ignoriert.
+- **Akzente** (é, è, ä, ü …): werden beim Indexieren entfernt/normalisiert,
+  "Resume" findet also auch "Résumé" und umgekehrt. Immer aktiv.
+- **Mehrere Wörter**: werden als UND verknüpft — alle müssen auf derselben
+  Seite vorkommen (keine Reihenfolge nötig).
+- **Wortanfänge/Präfixsuche** (einstellbar in der Übersicht): standardmäßig
+  aus. Aktiviert, findet "surreal" auch "surrealistisch", "surrealism" etc.
+  Kein automatisches Stemming (keine Erkennung von Pluralformen,
+  Konjugationen o. Ä.), damit mehrsprachige Treffer (DE/EN/FR) nicht
+  verfälscht werden.
+- **Was es (noch) nicht gibt**, als mögliche spätere Stufen: Wortstamm-Suche
+  pro Sprache, Tippfehler-Toleranz (Fuzzy-Suche), Phrasensuche mit
+  Anführungszeichen, ODER-Verknüpfung, eigene Synonymlisten. Bewusst noch
+  nicht gebaut, um die Suche einfach zu halten — bei Bedarf einzeln
+  nachrüstbar.
 
 ## Voraussetzungen
 

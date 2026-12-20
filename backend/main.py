@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, indexer, ocr
+from . import db, indexer, ocr, rename as rename_mod
 from .config import load_config, PROJECT_ROOT
 
 app = FastAPI(title="Surrealismus-Bibliothek")
@@ -21,9 +21,29 @@ db.init_db(CONN)
 JOB_LOCK = threading.Lock()
 JOB_STATE = {"scanning": False, "last_scan": None, "ocr_running": set()}
 
+DEFAULT_SETTINGS = {"prefix_search": "0"}
+
 
 class TagBody(BaseModel):
     name: str
+
+
+class ReadStatusBody(BaseModel):
+    status: str
+
+
+class SettingBody(BaseModel):
+    key: str
+    value: str
+
+
+class RenameBody(BaseModel):
+    filename: str
+
+
+def _get_setting(key: str) -> str:
+    row = CONN.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else DEFAULT_SETTINGS.get(key, "")
 
 
 def _document_tags(doc_id: int) -> list[str]:
@@ -36,9 +56,15 @@ def _document_tags(doc_id: int) -> list[str]:
     return [r["name"] for r in rows]
 
 
-def _sanitize_fts_query(q: str) -> str:
+def _sanitize_fts_query(q: str, prefix: bool = False) -> str:
     terms = q.strip().split()
-    escaped = ['"' + t.replace('"', '""') + '"' for t in terms]
+    escaped = []
+    for t in terms:
+        t = t.replace('"', '""')
+        if prefix and len(t) >= 3:
+            escaped.append('"' + t + '"*')
+        else:
+            escaped.append('"' + t + '"')
     return " ".join(escaped)
 
 
@@ -48,9 +74,15 @@ def get_status():
     needs_ocr = CONN.execute(
         "SELECT COUNT(*) c FROM documents WHERE ocr_status = 'needed'"
     ).fetchone()["c"]
+    read_counts = {s: 0 for s in db.READ_STATUSES}
+    for row in CONN.execute("SELECT read_status, COUNT(*) c FROM documents GROUP BY read_status"):
+        read_counts[row["read_status"]] = row["c"]
+    tag_count = CONN.execute("SELECT COUNT(*) c FROM tags").fetchone()["c"]
     return {
         "total_documents": total,
         "needs_ocr": needs_ocr,
+        "read_counts": read_counts,
+        "tag_count": tag_count,
         "scanning": JOB_STATE["scanning"],
         "last_scan": JOB_STATE["last_scan"],
         "ocr_running": list(JOB_STATE["ocr_running"]),
@@ -79,7 +111,12 @@ def trigger_scan(background_tasks: BackgroundTasks):
 
 
 @app.get("/api/search")
-def search(q: str = "", tag: Optional[str] = None):
+def search(
+    q: str = "",
+    tag: Optional[str] = None,
+    read_status: Optional[str] = None,
+    ocr_status: Optional[str] = None,
+):
     tag_doc_ids: Optional[set] = None
     if tag:
         rows = CONN.execute(
@@ -93,7 +130,8 @@ def search(q: str = "", tag: Optional[str] = None):
     seen_docs = set()
 
     if q.strip():
-        fts_query = _sanitize_fts_query(q)
+        prefix = _get_setting("prefix_search") == "1"
+        fts_query = _sanitize_fts_query(q, prefix=prefix)
         rows = CONN.execute(
             """SELECT document_id, page_number,
                       snippet(pages_fts, 0, '<mark>', '</mark>', '…', 14) AS snippet,
@@ -110,6 +148,10 @@ def search(q: str = "", tag: Optional[str] = None):
             doc = CONN.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
             if not doc:
                 continue
+            if read_status and doc["read_status"] != read_status:
+                continue
+            if ocr_status and doc["ocr_status"] != ocr_status:
+                continue
             seen_docs.add(doc_id)
             results.append(
                 {
@@ -119,6 +161,7 @@ def search(q: str = "", tag: Optional[str] = None):
                     "page": r["page_number"],
                     "snippet": r["snippet"],
                     "ocr_status": doc["ocr_status"],
+                    "read_status": doc["read_status"],
                     "tags": _document_tags(doc_id),
                 }
             )
@@ -127,15 +170,24 @@ def search(q: str = "", tag: Optional[str] = None):
     else:
         doc_ids = tag_doc_ids if tag_doc_ids is not None else None
         query = "SELECT * FROM documents"
-        params: tuple = ()
+        clauses = []
+        params: list = []
         if doc_ids is not None:
             if not doc_ids:
                 return {"results": []}
             placeholders = ",".join("?" * len(doc_ids))
-            query += f" WHERE id IN ({placeholders})"
-            params = tuple(doc_ids)
+            clauses.append(f"id IN ({placeholders})")
+            params.extend(doc_ids)
+        if read_status:
+            clauses.append("read_status = ?")
+            params.append(read_status)
+        if ocr_status:
+            clauses.append("ocr_status = ?")
+            params.append(ocr_status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY title LIMIT 200"
-        for doc in CONN.execute(query, params).fetchall():
+        for doc in CONN.execute(query, tuple(params)).fetchall():
             results.append(
                 {
                     "id": doc["id"],
@@ -144,6 +196,7 @@ def search(q: str = "", tag: Optional[str] = None):
                     "page": None,
                     "snippet": None,
                     "ocr_status": doc["ocr_status"],
+                    "read_status": doc["read_status"],
                     "tags": _document_tags(doc["id"]),
                 }
             )
@@ -212,6 +265,64 @@ def trigger_ocr(doc_id: int, background_tasks: BackgroundTasks):
     CONN.commit()
     background_tasks.add_task(_run_ocr_job, doc_id, Path(row["path"]))
     return {"status": "started"}
+
+
+@app.patch("/api/documents/{doc_id}/read-status")
+def set_read_status(doc_id: int, body: ReadStatusBody):
+    if body.status not in db.READ_STATUSES:
+        raise HTTPException(400, f"status must be one of {db.READ_STATUSES}")
+    row = CONN.execute("SELECT id FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "document not found")
+    CONN.execute("UPDATE documents SET read_status = ? WHERE id = ?", (body.status, doc_id))
+    CONN.commit()
+    return {"read_status": body.status}
+
+
+@app.get("/api/settings")
+def get_settings():
+    rows = {r["key"]: r["value"] for r in CONN.execute("SELECT key, value FROM settings")}
+    return {**DEFAULT_SETTINGS, **rows}
+
+
+@app.post("/api/settings")
+def set_setting(body: SettingBody):
+    CONN.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (body.key, body.value),
+    )
+    CONN.commit()
+    return get_settings()
+
+
+@app.get("/api/documents/{doc_id}/rename-suggestion")
+def rename_suggestion(doc_id: int):
+    row = CONN.execute("SELECT path FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "document not found")
+    path = Path(row["path"])
+    try:
+        suggestion = rename_mod.suggest_filename(path)
+    except Exception:
+        suggestion = path.name
+    return {"current_filename": path.name, "suggested_filename": suggestion}
+
+
+@app.post("/api/documents/{doc_id}/rename")
+def rename_document(doc_id: int, body: RenameBody):
+    row = CONN.execute("SELECT path FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "document not found")
+    old_path = Path(row["path"])
+    if not old_path.exists():
+        raise HTTPException(404, "file missing on disk")
+    new_path = rename_mod.rename_file(old_path, body.filename)
+    CONN.execute(
+        "UPDATE documents SET path = ?, filename = ? WHERE id = ?",
+        (str(new_path), new_path.name, doc_id),
+    )
+    CONN.commit()
+    return {"path": str(new_path), "filename": new_path.name}
 
 
 @app.post("/api/documents/{doc_id}/open")

@@ -1,11 +1,17 @@
 const queryInput = document.getElementById("query");
 const tagFilter = document.getElementById("tagFilter");
 const scanBtn = document.getElementById("scanBtn");
+const scanBtnHome = document.getElementById("scanBtnHome");
 const resultsEl = document.getElementById("results");
-const statusEl = document.getElementById("status");
+const prefixSearchToggle = document.getElementById("prefixSearchToggle");
 
 let debounceTimer = null;
 let statusPollTimer = null;
+let readStatusFilter = "";
+let ocrStatusFilter = "";
+
+const READ_LABELS = { unread: "ungelesen", partial: "teils gelesen", read: "gelesen" };
+const READ_ORDER = ["unread", "partial", "read"];
 
 async function api(path, options) {
   const res = await fetch(path, options);
@@ -19,29 +25,97 @@ function escapeHtml(s) {
   }[c]));
 }
 
-async function refreshStatus() {
-  const s = await api("/api/status");
-  statusEl.textContent = `${s.total_documents} Dokumente · ${s.needs_ocr} brauchen OCR` +
-    (s.scanning ? " · scanne…" : "");
-  if (s.scanning || s.ocr_running.length) {
-    if (!statusPollTimer) statusPollTimer = setInterval(async () => {
-      const latest = await refreshStatus();
-      if (!latest) return;
-    }, 1500);
-  } else if (statusPollTimer) {
-    clearInterval(statusPollTimer);
-    statusPollTimer = null;
-    runSearch();
-  }
-  return s;
+// ---------- view switching ----------
+function showView(name) {
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === name));
+  if (name === "home") refreshHome();
+  if (name === "search") runSearch();
 }
 
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => showView(tab.dataset.view));
+});
+
+document.body.addEventListener("click", (e) => {
+  const gotoEl = e.target.closest('[data-action="goto-search"]');
+  if (!gotoEl) return;
+  const filter = gotoEl.dataset.filter || "";
+  readStatusFilter = "";
+  ocrStatusFilter = "";
+  if (filter.startsWith("read_status=")) readStatusFilter = filter.split("=")[1];
+  if (filter.startsWith("ocr_status=")) ocrStatusFilter = filter.split("=")[1];
+  document.querySelectorAll("#readFilterRow .pill").forEach(p =>
+    p.classList.toggle("active", p.dataset.readStatus === readStatusFilter));
+  showView("search");
+});
+
+// ---------- home ----------
+async function refreshHome() {
+  const s = await api("/api/status");
+  document.getElementById("tile-total").textContent = s.total_documents;
+  document.getElementById("tile-unread").textContent = s.read_counts.unread;
+  document.getElementById("tile-partial").textContent = s.read_counts.partial;
+  document.getElementById("tile-read").textContent = s.read_counts.read;
+  document.getElementById("pdf-folder-path").textContent = s.pdf_folder;
+  document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokument(e) brauchen OCR`;
+  const info = document.getElementById("scan-info");
+  if (s.scanning) {
+    info.textContent = "scanne…";
+  } else if (s.last_scan) {
+    info.textContent = `letzter Scan: +${s.last_scan.added} neu, ${s.last_scan.updated} aktualisiert, ${s.last_scan.removed} entfernt, ${s.last_scan.errors} Fehler`;
+  } else {
+    info.textContent = "";
+  }
+  if (s.scanning && !statusPollTimer) {
+    statusPollTimer = setInterval(async () => {
+      const latest = await api("/api/status");
+      if (!latest.scanning) {
+        clearInterval(statusPollTimer);
+        statusPollTimer = null;
+        refreshHome();
+      }
+    }, 1500);
+  }
+
+  const settings = await api("/api/settings");
+  prefixSearchToggle.checked = settings.prefix_search === "1";
+}
+
+prefixSearchToggle.addEventListener("change", async () => {
+  await api("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key: "prefix_search", value: prefixSearchToggle.checked ? "1" : "0" }),
+  });
+});
+
+[scanBtn, scanBtnHome].forEach(btn => btn.addEventListener("click", async () => {
+  await api("/api/scan", { method: "POST" });
+  refreshHome();
+}));
+
+// ---------- search ----------
 async function refreshTags() {
   const { tags } = await api("/api/tags");
   const current = tagFilter.value;
   tagFilter.innerHTML = '<option value="">alle Tags</option>' +
     tags.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.count})</option>`).join("");
   tagFilter.value = current;
+}
+
+document.querySelectorAll("#readFilterRow .pill").forEach(pill => {
+  pill.addEventListener("click", () => {
+    readStatusFilter = pill.dataset.readStatus;
+    document.querySelectorAll("#readFilterRow .pill").forEach(p => p.classList.remove("active"));
+    pill.classList.add("active");
+    runSearch();
+  });
+});
+
+function nextReadStatus(current) {
+  const i = READ_ORDER.indexOf(current);
+  return READ_ORDER[(i + 1) % READ_ORDER.length];
 }
 
 function renderResults(results) {
@@ -51,8 +125,19 @@ function renderResults(results) {
   }
   resultsEl.innerHTML = results.map(r => `
     <div class="result" data-id="${r.id}">
-      <div class="result-title" data-action="open">${escapeHtml(r.title)}</div>
-      <div class="result-meta">${escapeHtml(r.filename)}${r.page ? ` · Seite ${r.page}` : ""}</div>
+      <div class="result-head">
+        <div class="result-title" data-action="open">${escapeHtml(r.title)}</div>
+        <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Klicken zum Ändern">${READ_LABELS[r.read_status]}</span>
+      </div>
+      <div class="result-meta">
+        <span class="filename-text">${escapeHtml(r.filename)}</span>${r.page ? ` · Seite ${r.page}` : ""}
+        <span class="rename-link" data-action="start-rename">umbenennen</span>
+      </div>
+      <div class="rename-box" hidden>
+        <input class="rename-input" type="text">
+        <button data-action="confirm-rename">✓</button>
+        <button data-action="cancel-rename">✕</button>
+      </div>
       ${r.snippet ? `<div class="result-snippet">${r.snippet}</div>` : ""}
       <div class="tags">
         ${r.tags.map(t => `<span class="tag">${escapeHtml(t)}<span class="tag-remove" data-action="remove-tag" data-tag="${escapeHtml(t)}">×</span></span>`).join("")}
@@ -71,6 +156,8 @@ async function runSearch() {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   if (tag) params.set("tag", tag);
+  if (readStatusFilter) params.set("read_status", readStatusFilter);
+  if (ocrStatusFilter) params.set("ocr_status", ocrStatusFilter);
   const { results } = await api("/api/search?" + params.toString());
   renderResults(results);
 }
@@ -81,11 +168,6 @@ queryInput.addEventListener("input", () => {
 });
 tagFilter.addEventListener("change", runSearch);
 
-scanBtn.addEventListener("click", async () => {
-  await api("/api/scan", { method: "POST" });
-  refreshStatus();
-});
-
 resultsEl.addEventListener("click", async (e) => {
   const action = e.target.dataset.action;
   if (!action) return;
@@ -94,6 +176,16 @@ resultsEl.addEventListener("click", async (e) => {
 
   if (action === "open") {
     await api(`/api/documents/${id}/open`, { method: "POST" });
+  } else if (action === "cycle-read") {
+    const next = nextReadStatus(e.target.classList.contains("read-unread") ? "unread"
+      : e.target.classList.contains("read-partial") ? "partial" : "read");
+    await api(`/api/documents/${id}/read-status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: next }),
+    });
+    e.target.className = `read-badge read-${next}`;
+    e.target.textContent = READ_LABELS[next];
   } else if (action === "remove-tag") {
     await api(`/api/documents/${id}/tags/${encodeURIComponent(e.target.dataset.tag)}`, { method: "DELETE" });
     runSearch();
@@ -101,7 +193,29 @@ resultsEl.addEventListener("click", async (e) => {
   } else if (action === "ocr") {
     if (!e.target.textContent.trim()) return;
     await api(`/api/documents/${id}/ocr`, { method: "POST" });
-    refreshStatus();
+  } else if (action === "start-rename") {
+    const box = docEl.querySelector(".rename-box");
+    const input = box.querySelector(".rename-input");
+    box.hidden = false;
+    e.target.hidden = true;
+    const { suggested_filename } = await api(`/api/documents/${id}/rename-suggestion`);
+    input.value = suggested_filename;
+    input.focus();
+    input.select();
+  } else if (action === "cancel-rename") {
+    const box = docEl.querySelector(".rename-box");
+    box.hidden = true;
+    docEl.querySelector(".rename-link").hidden = false;
+  } else if (action === "confirm-rename") {
+    const input = docEl.querySelector(".rename-input");
+    const { filename } = await api(`/api/documents/${id}/rename`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: input.value }),
+    });
+    docEl.querySelector(".filename-text").textContent = filename;
+    docEl.querySelector(".rename-box").hidden = true;
+    docEl.querySelector(".rename-link").hidden = false;
   }
 });
 
@@ -119,10 +233,12 @@ resultsEl.addEventListener("keydown", async (e) => {
     runSearch();
     refreshTags();
   }
+  if (e.key === "Enter" && e.target.classList.contains("rename-input")) {
+    e.target.closest(".result").querySelector('[data-action="confirm-rename"]').click();
+  }
 });
 
 (async function init() {
-  await refreshStatus();
   await refreshTags();
-  await runSearch();
+  showView("home");
 })();

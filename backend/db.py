@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS documents (
     mtime REAL,
     page_count INTEGER,
     ocr_status TEXT NOT NULL DEFAULT 'none',
+    read_status TEXT NOT NULL DEFAULT 'unread',
     added_at TEXT NOT NULL DEFAULT (datetime('now')),
     indexed_at TEXT
 );
@@ -34,7 +35,21 @@ CREATE TABLE IF NOT EXISTS document_tags (
     tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     PRIMARY KEY (document_id, tag_id)
 );
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
+
+READ_STATUSES = ("unread", "partial", "read")
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(documents)")}
+    if "read_status" not in cols:
+        conn.execute("ALTER TABLE documents ADD COLUMN read_status TEXT NOT NULL DEFAULT 'unread'")
+    conn.commit()
 
 
 def get_connection() -> sqlite3.Connection:
@@ -49,6 +64,7 @@ def get_connection() -> sqlite3.Connection:
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     conn.commit()
+    _migrate(conn)
 
 
 @contextmanager

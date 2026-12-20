@@ -75,9 +75,10 @@ pywebview), Original-PDFs bleiben in ihrem bestehenden Finder-Ordner.
   Volltext komplett und sucht nur im Titel/Dateinamen — schnell, wenn du
   dich an einen Teil des Dateinamens erinnerst.
 - **Alle Fundstellen zeigen** (einstellbar): zeigt standardmäßig nur die
-  beste Textstelle pro Dokument. Aktiviert, erscheinen bis zu 3 Seiten pro
-  Dokument als eigene Ergebnisse — nützlich, wenn ein Begriff mehrfach in
-  einem Paper vorkommt und du alle Stellen sehen willst.
+  beste Textstelle pro Dokument. Aktiviert, erscheinen bis zu 30 Fundstellen
+  pro Dokument, alle unter dem jeweiligen Dokument gruppiert und nach
+  Seitenzahl sortiert — nützlich, wenn ein Begriff mehrfach in einem Paper
+  vorkommt und du alle Stellen sehen willst.
 - **Was es (noch) nicht gibt**, als mögliche spätere Stufen: Wortstamm-Suche
   pro Sprache, Tippfehler-Toleranz (Fuzzy-Suche), Phrasensuche mit
   Anführungszeichen, ODER-Verknüpfung, eigene Synonymlisten. Bewusst noch

@@ -231,7 +231,7 @@ function renderResults(results) {
         <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Klicken zum Ändern">${READ_LABELS[r.read_status]}</span>
       </div>
       <div class="result-meta">
-        ${r.page ? `Seite ${r.page} · ` : ""}
+        ${r.matches.length > 1 ? `${r.matches.length} Fundstellen · ` : ""}
         <span class="rename-link" data-action="start-rename">umbenennen</span>
       </div>
       <div class="rename-box" hidden>
@@ -239,7 +239,14 @@ function renderResults(results) {
         <button data-action="confirm-rename">✓</button>
         <button data-action="cancel-rename">✕</button>
       </div>
-      ${r.snippet ? `<div class="result-snippet">${r.snippet}</div>` : ""}
+      ${r.matches.length ? `<div class="match-list">
+        ${r.matches.map(m => `
+          <div class="match-row">
+            <span class="match-page">Seite ${m.page}</span>
+            <div class="match-snippet">${m.snippet}</div>
+          </div>
+        `).join("")}
+      </div>` : ""}
       <div class="tags">
         ${r.tags.map(t => `<span class="tag">${escapeHtml(t)}<span class="tag-remove" data-action="remove-tag" data-tag="${escapeHtml(t)}">×</span></span>`).join("")}
         <input class="add-tag-input" placeholder="+ tag" title="Tag fürs ganze Dokument, nicht für diese Textstelle" data-action="add-tag">

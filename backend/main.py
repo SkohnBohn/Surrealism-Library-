@@ -167,9 +167,9 @@ def search(
         tag_doc_ids = {r["document_id"] for r in rows}
 
     results = []
-    doc_counts: dict = {}
     show_all = _get_setting("show_all_matches") == "1"
-    max_per_doc = 3 if show_all else 1
+    max_matches_per_doc = 30 if show_all else 1
+    max_documents = 50
 
     if q.strip() and _get_setting("filename_only") == "1":
         needle_terms = _fold(q).split()
@@ -188,14 +188,13 @@ def search(
                     "id": doc["id"],
                     "title": doc["title"],
                     "filename": doc["filename"],
-                    "page": None,
-                    "snippet": None,
                     "ocr_status": doc["ocr_status"],
                     "read_status": doc["read_status"],
                     "tags": _document_tags(doc["id"]),
+                    "matches": [],
                 }
             )
-            if len(results) >= 50:
+            if len(results) >= max_documents:
                 break
     elif q.strip():
         prefix = _get_setting("prefix_search") == "1"
@@ -204,37 +203,43 @@ def search(
             """SELECT document_id, page_number,
                       snippet(pages_fts, 0, '<mark>', '</mark>', '…', 14) AS snippet,
                       bm25(pages_fts) AS rank
-               FROM pages_fts WHERE pages_fts MATCH ? ORDER BY rank LIMIT 400""",
+               FROM pages_fts WHERE pages_fts MATCH ? ORDER BY rank LIMIT 2000""",
             (fts_query,),
         ).fetchall()
+        doc_order: list = []
+        doc_groups: dict = {}
         for r in rows:
             doc_id = r["document_id"]
-            if doc_counts.get(doc_id, 0) >= max_per_doc:
-                continue
-            if tag_doc_ids is not None and doc_id not in tag_doc_ids:
-                continue
-            doc = CONN.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
-            if not doc:
-                continue
-            if read_status and doc["read_status"] != read_status:
-                continue
-            if ocr_status and doc["ocr_status"] != ocr_status:
-                continue
-            doc_counts[doc_id] = doc_counts.get(doc_id, 0) + 1
-            results.append(
-                {
+            group = doc_groups.get(doc_id)
+            if group is None:
+                if len(doc_groups) >= max_documents:
+                    continue
+                if tag_doc_ids is not None and doc_id not in tag_doc_ids:
+                    continue
+                doc = CONN.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+                if not doc:
+                    continue
+                if read_status and doc["read_status"] != read_status:
+                    continue
+                if ocr_status and doc["ocr_status"] != ocr_status:
+                    continue
+                group = {
                     "id": doc_id,
                     "title": doc["title"],
                     "filename": doc["filename"],
-                    "page": r["page_number"],
-                    "snippet": r["snippet"],
                     "ocr_status": doc["ocr_status"],
                     "read_status": doc["read_status"],
                     "tags": _document_tags(doc_id),
+                    "matches": [],
                 }
-            )
-            if len(results) >= 50:
-                break
+                doc_groups[doc_id] = group
+                doc_order.append(doc_id)
+            if len(group["matches"]) >= max_matches_per_doc:
+                continue
+            group["matches"].append({"page": r["page_number"], "snippet": r["snippet"]})
+        for doc_id in doc_order:
+            doc_groups[doc_id]["matches"].sort(key=lambda m: m["page"])
+            results.append(doc_groups[doc_id])
     else:
         doc_ids = tag_doc_ids if tag_doc_ids is not None else None
         query = "SELECT * FROM documents"
@@ -261,11 +266,10 @@ def search(
                     "id": doc["id"],
                     "title": doc["title"],
                     "filename": doc["filename"],
-                    "page": None,
-                    "snippet": None,
                     "ocr_status": doc["ocr_status"],
                     "read_status": doc["read_status"],
                     "tags": _document_tags(doc["id"]),
+                    "matches": [],
                 }
             )
 

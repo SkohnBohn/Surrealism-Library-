@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Surrealismus-Bibliothek</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Surrealismus-Bibliothek</h1>
+    <div class="status" id="status"></div>
+  </header>
+
+  <div class="searchbar">
+    <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
+    <select id="tagFilter"><option value="">alle Tags</option></select>
+    <button id="scanBtn">Ordner scannen</button>
+  </div>
+
+  <main id="results"></main>
+
+<script src="app.js"></script>
+</body>
+</html>

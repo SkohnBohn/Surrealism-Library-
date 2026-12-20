@@ -1,19 +1,21 @@
 * { box-sizing: border-box; }
 
 :root {
-  --bg: #fdf6d8;
-  --panel: #fffdf2;
+  --bg: #f6d83c;
+  --panel: #fce989;
   --text: #2b2104;
-  --text-muted: #8a7340;
-  --border: #e8dcab;
-  --accent: #d97706;
-  --accent-strong: #a05a00;
-  --accent-bg: #fef3c7;
-  --highlight: #fde047;
-  --danger: #991b1b;
-  --danger-bg: #fde0e0;
-  --success: #14532d;
-  --success-bg: #dcfce7;
+  --text-muted: #6b5518;
+  --border: #d9b429;
+  --accent: #a8570a;
+  --accent-strong: #7a3d00;
+  --accent-bg: #fde68a;
+  --highlight: #ffb020;
+  --danger: #8c1f1f;
+  --danger-bg: #f6c6ae;
+  --success: #154d27;
+  --success-bg: #c9e8a0;
+  --tooltip-bg: #4a2e00;
+  --tooltip-text: #fce989;
 }
 
 body {
@@ -121,8 +123,8 @@ body {
   left: 0;
   top: 130%;
   width: 280px;
-  background: var(--text);
-  color: var(--panel);
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
   font-size: 12px;
   font-weight: 400;
   line-height: 1.5;
@@ -184,7 +186,7 @@ input[type="text"], select {
   border: 1px solid transparent;
 }
 .read-unread { background: var(--accent-bg); color: var(--accent-strong); }
-.read-partial { background: #fef3c7; color: #92400e; border-color: var(--accent); }
+.read-partial { background: var(--highlight); color: var(--tooltip-bg); border-color: var(--accent); }
 .read-read { background: var(--success-bg); color: var(--success); }
 
 .result-meta { font-size: 12px; color: var(--text-muted); margin: 3px 0 6px; }
@@ -216,9 +218,26 @@ input[type="text"], select {
 }
 
 .ocr-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; cursor: pointer; }
-.ocr-needed { background: #ffe4d6; color: #a84b1a; }
-.ocr-running { background: var(--highlight); color: #8a6d00; }
+.ocr-needed { background: var(--danger-bg); color: var(--accent-strong); }
+.ocr-running { background: var(--highlight); color: var(--tooltip-bg); }
 .ocr-done, .ocr-not_needed { display: none; }
 .ocr-failed { background: var(--danger-bg); color: var(--danger); }
+
+.ocr-progress-row { margin-top: 8px; }
+.ocr-progress-row:first-child { margin-top: 0; }
+.ocr-progress-label { font-size: 12px; color: var(--text-muted); }
+.ocr-progress-bar {
+  height: 6px;
+  background: var(--accent-bg);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 3px;
+}
+.ocr-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width .3s;
+}
 
 .empty { color: var(--text-muted); font-size: 13px; padding: 30px 0; text-align: center; }

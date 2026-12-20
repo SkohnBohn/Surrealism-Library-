@@ -4,6 +4,8 @@ const scanBtn = document.getElementById("scanBtn");
 const scanBtnHome = document.getElementById("scanBtnHome");
 const resultsEl = document.getElementById("results");
 const prefixSearchToggle = document.getElementById("prefixSearchToggle");
+const filenameOnlyToggle = document.getElementById("filenameOnlyToggle");
+const showAllMatchesToggle = document.getElementById("showAllMatchesToggle");
 
 let debounceTimer = null;
 let statusPollTimer = null;
@@ -91,7 +93,19 @@ async function refreshHome() {
     info.textContent = "";
   }
   const ocrInfo = document.getElementById("ocr-info");
-  ocrInfo.textContent = s.ocr_running.length ? `OCR läuft gerade für ${s.ocr_running.length} Dokument(e)…` : "";
+  const progressEntries = Object.values(s.ocr_progress || {});
+  if (progressEntries.length) {
+    ocrInfo.innerHTML = progressEntries.map(p => `
+      <div class="ocr-progress-row">
+        <span class="ocr-progress-label">${escapeHtml(p.filename || "")} — ${escapeHtml(p.desc || "läuft")}${p.percent != null ? ` ${p.percent}%` : ""}</span>
+        <div class="ocr-progress-bar"><div class="ocr-progress-fill" style="width:${p.percent != null ? p.percent : 0}%"></div></div>
+      </div>
+    `).join("");
+  } else if (s.ocr_running.length) {
+    ocrInfo.textContent = `OCR läuft gerade für ${s.ocr_running.length} Dokument(e)…`;
+  } else {
+    ocrInfo.innerHTML = "";
+  }
 
   if ((s.scanning || s.ocr_running.length) && !statusPollTimer) {
     statusPollTimer = setInterval(async () => {
@@ -106,15 +120,23 @@ async function refreshHome() {
 
   const settings = await api("/api/settings");
   prefixSearchToggle.checked = settings.prefix_search === "1";
+  filenameOnlyToggle.checked = settings.filename_only === "1";
+  showAllMatchesToggle.checked = settings.show_all_matches === "1";
 }
 
-prefixSearchToggle.addEventListener("change", async () => {
-  await api("/api/settings", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: "prefix_search", value: prefixSearchToggle.checked ? "1" : "0" }),
+function wireSettingToggle(toggle, key) {
+  toggle.addEventListener("change", async () => {
+    await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, value: toggle.checked ? "1" : "0" }),
+    });
+    if (document.getElementById("view-search").classList.contains("active")) runSearch();
   });
-});
+}
+wireSettingToggle(prefixSearchToggle, "prefix_search");
+wireSettingToggle(filenameOnlyToggle, "filename_only");
+wireSettingToggle(showAllMatchesToggle, "show_all_matches");
 
 [scanBtn, scanBtnHome].forEach(btn => btn.addEventListener("click", async () => {
   await api("/api/scan", { method: "POST" });

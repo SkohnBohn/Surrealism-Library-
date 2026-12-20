@@ -31,7 +31,9 @@ pywebview), Original-PDFs bleiben in ihrem bestehenden Finder-Ordner.
   PDF-Ordner hinzu, der ab dem nächsten Scan mit durchsucht wird.
 - **OCR für alle**: Im OCR-Panel der Übersicht startet "OCR für alle starten"
   die Texterkennung lokal für alle Dokumente, die sie brauchen, in einem
-  Rutsch (statt einzeln in der Suche).
+  Rutsch (statt einzeln in der Suche). Während ein OCR-Lauf läuft, zeigt das
+  OCR-Panel pro Dokument einen Fortschrittsbalken mit Prozentangabe und
+  aktuellem Arbeitsschritt (z. B. "OCR 42%", "PDF/A conversion 80%").
 - **Suche**: Volltextsuche über alle indexierten PDFs, mit Hervorhebung der
   Treffer und Seitenangabe. Ein Klick auf einen Titel öffnet die Datei in
   Preview (oder deinem Standard-PDF-Viewer). Oben filterbar nach Tag und
@@ -69,6 +71,13 @@ pywebview), Original-PDFs bleiben in ihrem bestehenden Finder-Ordner.
   Kein automatisches Stemming (keine Erkennung von Pluralformen,
   Konjugationen o. Ä.), damit mehrsprachige Treffer (DE/EN/FR) nicht
   verfälscht werden.
+- **Nur Dateiname/Titel durchsuchen** (einstellbar): überspringt den
+  Volltext komplett und sucht nur im Titel/Dateinamen — schnell, wenn du
+  dich an einen Teil des Dateinamens erinnerst.
+- **Alle Fundstellen zeigen** (einstellbar): zeigt standardmäßig nur die
+  beste Textstelle pro Dokument. Aktiviert, erscheinen bis zu 3 Seiten pro
+  Dokument als eigene Ergebnisse — nützlich, wenn ein Begriff mehrfach in
+  einem Paper vorkommt und du alle Stellen sehen willst.
 - **Was es (noch) nicht gibt**, als mögliche spätere Stufen: Wortstamm-Suche
   pro Sprache, Tippfehler-Toleranz (Fuzzy-Suche), Phrasensuche mit
   Anführungszeichen, ODER-Verknüpfung, eigene Synonymlisten. Bewusst noch

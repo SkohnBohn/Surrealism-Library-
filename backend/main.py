@@ -1,5 +1,6 @@
 import subprocess
 import threading
+import unicodedata
 from pathlib import Path
 from typing import Optional
 
@@ -8,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, indexer, ocr, rename as rename_mod
+from . import db, indexer, ocr, ocr_plugin, rename as rename_mod
 from . import config as config_mod
 from .config import load_config, PROJECT_ROOT
 
@@ -22,7 +23,7 @@ db.init_db(CONN)
 JOB_LOCK = threading.Lock()
 JOB_STATE = {"scanning": False, "last_scan": None, "ocr_running": set()}
 
-DEFAULT_SETTINGS = {"prefix_search": "0"}
+DEFAULT_SETTINGS = {"prefix_search": "0", "show_all_matches": "0", "filename_only": "0"}
 
 
 class TagBody(BaseModel):
@@ -59,6 +60,12 @@ def _document_tags(doc_id: int) -> list[str]:
         (doc_id,),
     ).fetchall()
     return [r["name"] for r in rows]
+
+
+def _fold(s: str) -> str:
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return s.lower()
 
 
 def _sanitize_fts_query(q: str, prefix: bool = False) -> str:
@@ -98,6 +105,12 @@ def get_status():
     for row in CONN.execute("SELECT read_status, COUNT(*) c FROM documents GROUP BY read_status"):
         read_counts[row["read_status"]] = row["c"]
     tag_count = CONN.execute("SELECT COUNT(*) c FROM tags").fetchone()["c"]
+    ocr_progress = {}
+    for doc_id in JOB_STATE["ocr_running"]:
+        progress = ocr_plugin.get_progress(doc_id)
+        if progress:
+            row = CONN.execute("SELECT filename FROM documents WHERE id = ?", (doc_id,)).fetchone()
+            ocr_progress[str(doc_id)] = {**progress, "filename": row["filename"] if row else None}
     return {
         "total_documents": total,
         "needs_ocr": needs_ocr,
@@ -106,6 +119,7 @@ def get_status():
         "scanning": JOB_STATE["scanning"],
         "last_scan": JOB_STATE["last_scan"],
         "ocr_running": list(JOB_STATE["ocr_running"]),
+        "ocr_progress": ocr_progress,
         "pdf_folders": [str(f) for f in CONFIG["pdf_folders"]],
     }
 
@@ -147,9 +161,37 @@ def search(
         tag_doc_ids = {r["document_id"] for r in rows}
 
     results = []
-    seen_docs = set()
+    doc_counts: dict = {}
+    show_all = _get_setting("show_all_matches") == "1"
+    max_per_doc = 3 if show_all else 1
 
-    if q.strip():
+    if q.strip() and _get_setting("filename_only") == "1":
+        needle_terms = _fold(q).split()
+        for doc in CONN.execute("SELECT * FROM documents ORDER BY title").fetchall():
+            if tag_doc_ids is not None and doc["id"] not in tag_doc_ids:
+                continue
+            if read_status and doc["read_status"] != read_status:
+                continue
+            if ocr_status and doc["ocr_status"] != ocr_status:
+                continue
+            haystack = _fold(f"{doc['title'] or ''} {doc['filename']}")
+            if not all(t in haystack for t in needle_terms):
+                continue
+            results.append(
+                {
+                    "id": doc["id"],
+                    "title": doc["title"],
+                    "filename": doc["filename"],
+                    "page": None,
+                    "snippet": None,
+                    "ocr_status": doc["ocr_status"],
+                    "read_status": doc["read_status"],
+                    "tags": _document_tags(doc["id"]),
+                }
+            )
+            if len(results) >= 50:
+                break
+    elif q.strip():
         prefix = _get_setting("prefix_search") == "1"
         fts_query = _sanitize_fts_query(q, prefix=prefix)
         rows = CONN.execute(
@@ -161,7 +203,7 @@ def search(
         ).fetchall()
         for r in rows:
             doc_id = r["document_id"]
-            if doc_id in seen_docs:
+            if doc_counts.get(doc_id, 0) >= max_per_doc:
                 continue
             if tag_doc_ids is not None and doc_id not in tag_doc_ids:
                 continue
@@ -172,7 +214,7 @@ def search(
                 continue
             if ocr_status and doc["ocr_status"] != ocr_status:
                 continue
-            seen_docs.add(doc_id)
+            doc_counts[doc_id] = doc_counts.get(doc_id, 0) + 1
             results.append(
                 {
                     "id": doc_id,
@@ -263,7 +305,7 @@ def remove_tag(doc_id: int, name: str):
 def _run_ocr_job(doc_id: int, path: Path):
     JOB_STATE["ocr_running"].add(doc_id)
     try:
-        ocr.run_ocr(path)
+        ocr.run_ocr(path, doc_id=doc_id)
         CONN.execute("UPDATE documents SET ocr_status = 'done' WHERE id = ?", (doc_id,))
         CONN.commit()
         indexer.reindex_document(CONN, doc_id, path)

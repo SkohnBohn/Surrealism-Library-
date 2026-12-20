@@ -3,3 +3,4 @@ uvicorn[standard]
 pymupdf
 pywebview
 pyobjc; sys_platform == "darwin"
+ocrmypdf

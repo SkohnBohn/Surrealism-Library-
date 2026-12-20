@@ -69,13 +69,23 @@
           <span class="tooltip">Groß-/Kleinschreibung und Akzente (é, è, ä …) werden immer
             automatisch ignoriert. Mehrere Wörter werden per UND verknüpft — alle müssen auf
             derselben Seite vorkommen. Mit "Wortanfänge mitsuchen" findet z. B. "surreal" auch
-            "surrealistisch"/"surrealism". Es gibt (noch) keine Wortstamm-Suche, Fuzzy-Suche,
-            Phrasensuche oder ODER-Verknüpfung.</span>
+            "surrealistisch"/"surrealism". Mit "Nur Dateiname/Titel durchsuchen" wird der
+            Volltext übersprungen und nur im Titel/Dateinamen gesucht. Mit "Alle Fundstellen
+            zeigen" erscheinen bis zu 3 Seiten pro Dokument statt nur die beste. Es gibt (noch)
+            keine Wortstamm-Suche, Fuzzy-Suche, Phrasensuche oder ODER-Verknüpfung.</span>
         </span>
       </h2>
       <label class="setting-row">
         <input type="checkbox" id="prefixSearchToggle">
         Wortanfänge mitsuchen (z. B. "surreal" findet auch "surrealistisch")
+      </label>
+      <label class="setting-row">
+        <input type="checkbox" id="filenameOnlyToggle">
+        Nur Dateiname/Titel durchsuchen (kein Volltext)
+      </label>
+      <label class="setting-row">
+        <input type="checkbox" id="showAllMatchesToggle">
+        Alle Fundstellen zeigen (statt nur die beste pro Dokument)
       </label>
     </div>
   </section>

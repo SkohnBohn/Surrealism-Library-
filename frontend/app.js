@@ -37,25 +37,33 @@ function escapeHtml(s) {
 }
 
 // ---------- tab system (Übersicht, Suche, Bibliothek/OCR/Settings, PDF-Tabs) + Ctrl+Tab ----------
-const tabBar = document.getElementById("tabBar");
+// Home and Suche are fixed, pinned to the top-left. Every other tab
+// (Bibliothek, OCR, Sucheinstellungen, PDF tabs) is opened on demand and
+// rendered in a separate, right-anchored group (see .tabs-dynamic in
+// style.css), so newly opened tabs build up from the right edge instead of
+// growing away from it.
+const tabBarFixed = document.getElementById("tabBarFixed");
+const tabBarDynamic = document.getElementById("tabBarDynamic");
 const pdfViewsContainer = document.getElementById("pdfViewsContainer");
 const ocrResultsEl = document.getElementById("ocrResults");
-// Home and Suche are fixed and always stay leftmost; every other tab
-// (Bibliothek, OCR, Sucheinstellungen, PDF tabs) is opened on demand and
-// appended to the right, closable like a browser tab.
 let tabs = [
   { id: "home", icon: "home", title: "Übersicht", closable: false },
   { id: "search", icon: "search", title: "Suche", closable: false },
 ];
 let activeTabId = "home";
 
-function renderTabBar() {
-  tabBar.innerHTML = tabs.map(t => `
+function tabButtonHtml(t) {
+  return `
     <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.title || t.label || "")}">
       <span class="tab-label">${t.icon ? `<span class="tab-icon tab-icon-${t.icon}"></span>` : escapeHtml(t.label)}</span>
       ${t.closable ? `<span class="tab-close" data-close-tab="${t.id}">×</span>` : ""}
     </button>
-  `).join("");
+  `;
+}
+
+function renderTabBar() {
+  tabBarFixed.innerHTML = tabs.filter(t => !t.closable).map(tabButtonHtml).join("");
+  tabBarDynamic.innerHTML = tabs.filter(t => t.closable).map(tabButtonHtml).join("");
 }
 
 function showView(id) {
@@ -102,7 +110,7 @@ function closeTab(tabId) {
   }
 }
 
-tabBar.addEventListener("click", (e) => {
+function onTabBarClick(e) {
   const closeId = e.target.dataset.closeTab;
   if (closeId) {
     e.stopPropagation();
@@ -111,7 +119,9 @@ tabBar.addEventListener("click", (e) => {
   }
   const tabEl = e.target.closest("[data-tab-id]");
   if (tabEl) showView(tabEl.dataset.tabId);
-});
+}
+tabBarFixed.addEventListener("click", onTabBarClick);
+tabBarDynamic.addEventListener("click", onTabBarClick);
 
 window.addEventListener("keydown", (e) => {
   if (!e.ctrlKey || e.key !== "Tab") return;
@@ -640,8 +650,70 @@ function toggleFindBar(docId, show) {
 }
 
 function clearFindHighlights(docId) {
-  const entry = openPdfDocs.get(docId);
-  entry?.pagesEl?.querySelectorAll(".find-match").forEach(el => el.classList.remove("find-match"));
+  // A found match is shown by actually selecting that text (see
+  // selectMatchOnPage below) rather than a separate highlight overlay, so it
+  // never covers the glyphs underneath, and Cmd+C has one unambiguous thing to
+  // copy. Clearing the highlight is therefore just clearing the selection —
+  // the same selection a manual mouse drag would also replace.
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount && sel.anchorNode && openPdfDocs.get(docId)?.pagesEl?.contains(sel.anchorNode)) {
+    sel.removeAllRanges();
+  }
+}
+
+// Builds the page's visible text in DOM order (same join rule used when the
+// search index was built, so offsets line up), remembering which span each
+// character range came from.
+function pageSpanMap(slot) {
+  const spans = [...slot.querySelectorAll(".textLayer span")];
+  let text = "";
+  const ranges = [];
+  spans.forEach((span, i) => {
+    if (i > 0) text += " ";
+    const start = text.length;
+    text += span.textContent;
+    ranges.push({ span, start, end: text.length });
+  });
+  return { text, ranges };
+}
+
+// Selects (via the native browser selection, not a CSS overlay) the first
+// occurrence of `needle` on the rendered page, so it reads exactly like
+// regular highlighted/selected text and Cmd+C copies precisely that.
+function selectMatchOnPage(slot, needle) {
+  const { text, ranges } = pageSpanMap(slot);
+  // Fold case/accents away character-by-character so the folded string stays
+  // the same length as the original, keeping a 1:1 index mapping back into it.
+  let folded = "";
+  const toOriginal = [];
+  for (let i = 0; i < text.length; i++) {
+    const f = foldText(text[i]);
+    for (const ch of f) { folded += ch; toOriginal.push(i); }
+  }
+  const at = folded.indexOf(needle);
+  if (at === -1) return false;
+  const origStart = toOriginal[at];
+  const origEnd = toOriginal[at + needle.length - 1] + 1;
+
+  function locate(offset) {
+    const r = ranges.find(r => offset >= r.start && offset <= r.end);
+    if (!r) return null;
+    const node = r.span.firstChild;
+    const localOffset = Math.min(offset - r.start, node ? node.length : 0);
+    return { node: node || r.span, offset: localOffset };
+  }
+  const startLoc = locate(origStart);
+  const endLoc = locate(origEnd);
+  if (!startLoc || !endLoc) return false;
+
+  const range = document.createRange();
+  range.setStart(startLoc.node, startLoc.offset);
+  range.setEnd(endLoc.node, endLoc.offset);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  startLoc.node.parentElement?.scrollIntoView({ block: "center" });
+  return true;
 }
 
 // Finds text across the whole document, not just rendered pages, by reading
@@ -691,11 +763,10 @@ async function gotoFindMatch(docId) {
   if (!page) return;
   clearFindHighlights(docId);
   await renderSlot(docId, page);
-  entry.slots[page - 1].scrollIntoView({ block: "center" });
   const needle = foldText(document.getElementById(`pdf-find-input-${docId}`).value.trim());
-  entry.slots[page - 1].querySelectorAll(".textLayer span").forEach(span => {
-    if (foldText(span.textContent).includes(needle)) span.classList.add("find-match");
-  });
+  if (!selectMatchOnPage(entry.slots[page - 1], needle)) {
+    entry.slots[page - 1].scrollIntoView({ block: "center" });
+  }
 }
 
 async function stepFind(docId, dir) {
@@ -740,16 +811,18 @@ function hidePdfLoading(docId) {
 
 // Rebuilds the page list at a new zoom level: discards whatever is currently
 // rendered and goes back to lazy placeholders at the new size, since re-rendering
-// every page at once would be slow for long documents. Scroll position is kept
-// proportional (exact for the common case of uniformly sized pages). The page(s)
-// now on screen are rendered right away (not left to the IntersectionObserver's
-// own, slightly delayed callback) with a small loading badge up until they're
-// ready, so zooming never shows an empty gap for a moment.
+// every page at once would be slow for long documents. Scroll position keeps
+// whatever point was under the cursor exactly where it was on screen (not just
+// scaled proportionally from the top, which drifts toward re-centering the page
+// whenever the cursor wasn't at the very top). The page(s) now on screen are
+// rendered right away (not left to the IntersectionObserver's own, slightly
+// delayed callback) with a small loading badge up until they're ready, so
+// zooming never shows an empty gap for a moment.
 function rebuildPdfPagesAtZoom(docId) {
   const entry = openPdfDocs.get(docId);
   if (!entry) return;
   const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
-  const ratio = entry.vp1 ? (entry.vp1.width * entry.zoom) / (entry.slots[0]?.offsetWidth || 1) : 1;
+  const k = entry.vp1 ? (entry.vp1.width * entry.zoom) / (entry.slots[0]?.offsetWidth || 1) : 1;
   const oldScrollTop = scrollEl.scrollTop;
 
   entry.observer.disconnect();
@@ -777,11 +850,13 @@ function rebuildPdfPagesAtZoom(docId) {
     observer.observe(slot);
   }
 
-  const newScrollTop = oldScrollTop * (ratio || 1);
-  scrollEl.scrollTop = newScrollTop;
+  const newScrollTop = (entry.zoomAnchorDocY != null)
+    ? entry.zoomAnchorDocY * (k || 1) - entry.zoomAnchorViewportY
+    : oldScrollTop * (k || 1);
+  scrollEl.scrollTop = Math.max(0, newScrollTop);
 
   showPdfLoading(docId);
-  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(newScrollTop / height) + 1));
+  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(scrollEl.scrollTop / height) + 1));
   const toForce = [visiblePage - 1, visiblePage, visiblePage + 1].filter(p => p >= 1 && p <= entry.numPages);
   Promise.all(toForce.map(p => renderSlot(docId, p))).then(() => hidePdfLoading(docId));
 }
@@ -810,7 +885,10 @@ function wheelZoomHandler(docId) {
     const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
     const rect = scrollEl.getBoundingClientRect();
     const originX = e.clientX - rect.left;
-    const originY = e.clientY - rect.top + scrollEl.scrollTop;
+    const viewportY = e.clientY - rect.top;
+    const originY = viewportY + scrollEl.scrollTop;
+    entry.zoomAnchorDocY = originY;
+    entry.zoomAnchorViewportY = viewportY;
 
     const newLiveZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, entry.liveZoom * (1 - e.deltaY * 0.01)));
     entry.liveZoom = newLiveZoom;
@@ -834,13 +912,13 @@ async function openPdfTab(docId, page, filename) {
     section.id = `view-${tabId}`;
     section.innerHTML = `
       <div class="pdf-scroll" id="pdf-scroll-${docId}">
-        <div class="pdf-find-wrap"><div class="pdf-find-bar" id="pdf-find-${docId}" hidden>
+        <div class="pdf-find-bar" id="pdf-find-${docId}" hidden>
           <input type="text" id="pdf-find-input-${docId}" placeholder="Suchen…">
           <span class="pdf-find-count" id="pdf-find-count-${docId}"></span>
           <button data-action="find-prev" title="Vorheriger Treffer (⇧⏎)">↑</button>
           <button data-action="find-next" title="Nächster Treffer (⏎)">↓</button>
           <button data-action="find-close" title="Schließen (Esc)">✕</button>
-        </div></div>
+        </div>
         <div class="pdf-loading-badge" id="pdf-loading-${docId}" hidden>lädt…</div>
         <div class="pdf-pages" id="pdf-pages-${docId}"><div class="pdf-status">Lade PDF…</div></div>
       </div>

@@ -664,7 +664,11 @@ function wireResultList(containerEl, refreshFn, getQuery) {
       snippetEl.innerHTML = snippet;
       actionEl.dataset.expanded = "1";
     } else if (action === "open-at-page") {
-      openPdfTab(id, parseInt(actionEl.dataset.page, 10), actionEl.dataset.filename);
+      // Pass along whatever's currently shown for this match — the compact
+      // snippet, or the larger context if "Page N" was clicked to expand it
+      // first — so the exact same text gets highlighted on the real page.
+      const snippetText = actionEl.closest(".match-row")?.querySelector(".match-snippet")?.textContent || "";
+      openPdfTab(id, parseInt(actionEl.dataset.page, 10), actionEl.dataset.filename, snippetText);
     } else if (action === "start-rename") {
       const box = docEl.querySelector(".rename-box");
       const input = box.querySelector(".rename-input");
@@ -828,11 +832,22 @@ async function renderPdfPage(pdf, pageNum, scale) {
   wrapper.style.width = `${viewport.width}px`;
   wrapper.style.height = `${viewport.height}px`;
 
+  // Canvases hold raw pixels, not vector text, so rendering the backing
+  // store at the CSS pixel size looks visibly soft on a Retina display
+  // (devicePixelRatio 2) — only the invisible text layer underneath is
+  // actually sharp, which is why selected text looks crisper than the
+  // picture behind it. Render at the device's pixel ratio (capped at 2 — a
+  // third step buys little and multiplies memory/render time for hundreds
+  // of pages) and let CSS scale the canvas back down to its logical size.
+  const outputScale = Math.min(window.devicePixelRatio || 1, 2);
   const canvas = document.createElement("canvas");
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
+  canvas.width = Math.round(viewport.width * outputScale);
+  canvas.height = Math.round(viewport.height * outputScale);
+  canvas.style.width = `${viewport.width}px`;
+  canvas.style.height = `${viewport.height}px`;
   const ctx = canvas.getContext("2d");
-  await page.render({ canvasContext: ctx, viewport }).promise;
+  const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined;
+  await page.render({ canvasContext: ctx, viewport, transform }).promise;
   if (tintEnabled) tintPageBackground(ctx, canvas.width, canvas.height);
   wrapper.appendChild(canvas);
 
@@ -914,18 +929,25 @@ function pageSpanMap(slot) {
 // regular highlighted/selected text and Cmd+C copies precisely that.
 function selectMatchOnPage(slot, needle) {
   const { text, ranges } = pageSpanMap(slot);
-  // Fold case/accents away character-by-character so the folded string stays
-  // the same length as the original, keeping a 1:1 index mapping back into it.
+  // Fold case/accents away character-by-character (keeping a 1:1 index
+  // mapping back into the original text) and drop whitespace entirely —
+  // justified text (common in these scanned/typeset papers) can have runs
+  // of several space characters where the indexed snippet (extracted by a
+  // different library) has one, or, where a visual gap between words comes
+  // from glyph spacing rather than an actual space character, none at all.
+  // Matching on the whitespace-free text sidesteps all of that.
   let folded = "";
   const toOriginal = [];
   for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i])) continue;
     const f = foldText(text[i]);
     for (const ch of f) { folded += ch; toOriginal.push(i); }
   }
-  const at = folded.indexOf(needle);
+  const strippedNeedle = needle.replace(/\s+/g, "");
+  const at = folded.indexOf(strippedNeedle);
   if (at === -1) return false;
   const origStart = toOriginal[at];
-  const origEnd = toOriginal[at + needle.length - 1] + 1;
+  const origEnd = toOriginal[at + strippedNeedle.length - 1] + 1;
 
   function locate(offset) {
     const r = ranges.find(r => offset >= r.start && offset <= r.end);
@@ -1298,7 +1320,28 @@ function wheelZoomHandler(docId) {
   };
 }
 
-async function openPdfTab(docId, page, filename) {
+// Collapses the whitespace differences between the two text-extraction
+// engines involved (PyMuPDF, used for the indexed snippet; pdf.js, used for
+// the live page) down to single spaces, and drops the FTS5 ellipsis marker,
+// so the snippet can be found as a plain substring of the live page text.
+function normalizeSnippetText(raw) {
+  return raw.replace(/\u2026/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function highlightSnippetOnPage(docId, pageNum, snippetText) {
+  const needle = foldText(normalizeSnippetText(snippetText));
+  if (!needle) return;
+  const attempt = () => {
+    const entry = openPdfDocs.get(docId);
+    const slot = entry?.slots[pageNum - 1];
+    return slot ? selectMatchOnPage(slot, needle) : false;
+  };
+  // The text layer can finish populating a tick after the canvas render
+  // promise resolves, so retry once rather than searching too early.
+  requestAnimationFrame(() => { if (!attempt()) setTimeout(attempt, 150); });
+}
+
+async function openPdfTab(docId, page, filename, snippetText = "") {
   const tabId = `pdf-${docId}`;
   if (!tabs.find(t => t.id === tabId)) {
     tabs.push({ id: tabId, label: shortTabLabel(filenameStem(filename)), title: filenameStem(filename), closable: true, docId });
@@ -1315,7 +1358,7 @@ async function openPdfTab(docId, page, filename) {
           <button data-action="find-close" title="Close (Esc)">✕</button>
         </div>
         <div class="pdf-loading-badge" id="pdf-loading-${docId}" hidden>loading…</div>
-        <div class="pdf-pages" id="pdf-pages-${docId}"><div class="pdf-status">Lade PDF…</div></div>
+        <div class="pdf-pages" id="pdf-pages-${docId}"><div class="pdf-status">Loading…</div></div>
       </div>
     `;
     pdfViewsContainer.appendChild(section);
@@ -1365,11 +1408,14 @@ async function openPdfTab(docId, page, filename) {
     await renderSlot(docId, target);
     entry.slots[target - 1].scrollIntoView({ block: "start" });
     hidePdfLoading(docId);
+    if (snippetText) highlightSnippetOnPage(docId, target, snippetText);
     return;
   }
 
   const target = Math.min(Math.max(page, 1), entry.slots.length);
+  await renderSlot(docId, target);
   entry.slots[target - 1].scrollIntoView({ block: "start" });
+  if (snippetText) highlightSnippetOnPage(docId, target, snippetText);
 }
 
 (async function init() {

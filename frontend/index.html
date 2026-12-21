@@ -12,6 +12,14 @@
   </nav>
   <button id="tintToggle" class="tint-toggle" title="Page tint" hidden><span class="tint-toggle-dot"></span></button>
 
+  <div class="pdf-find-bar" id="appFindBar" hidden>
+    <input type="text" id="appFindInput" placeholder="Search…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+    <span class="pdf-find-count" id="appFindCount"></span>
+    <button data-action="app-find-prev" title="Previous match (⇧⏎)">↑</button>
+    <button data-action="app-find-next" title="Next match (⏎)">↓</button>
+    <button data-action="app-find-close" title="Close (Esc)">✕</button>
+  </div>
+
   <div id="viewport">
   <section id="view-home" class="view">
     <div class="panel">

@@ -80,6 +80,8 @@ function renderTabBar() {
 
 function showView(id) {
   if (!tabs.find(t => t.id === id)) return;
+  const appFindBar = document.getElementById("appFindBar");
+  if (appFindBar && !appFindBar.hidden) toggleAppFindBar(false);
   activeTabId = id;
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${id}`));
   renderTabBar();
@@ -144,16 +146,23 @@ window.addEventListener("keydown", (e) => {
   showView(tabs[nextIdx].id);
 });
 
-// In-PDF find (Cmd/Ctrl+F) — only acts while a PDF tab is active.
+// Cmd/Ctrl+F: the in-PDF find bar while a PDF tab is active, the generic
+// whole-app find bar (below) everywhere else.
 window.addEventListener("keydown", (e) => {
-  if (!activeTabId.startsWith("pdf-")) return;
-  const docId = activeTabId.slice(4);
+  const isPdf = activeTabId.startsWith("pdf-");
+  const docId = isPdf ? activeTabId.slice(4) : null;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
     e.preventDefault();
-    toggleFindBar(docId, true);
+    if (isPdf) toggleFindBar(docId, true);
+    else toggleAppFindBar(true);
   } else if (e.key === "Escape") {
-    const bar = document.getElementById(`pdf-find-${docId}`);
-    if (bar && !bar.hidden) toggleFindBar(docId, false);
+    if (isPdf) {
+      const bar = document.getElementById(`pdf-find-${docId}`);
+      if (bar && !bar.hidden) toggleFindBar(docId, false);
+    } else {
+      const bar = document.getElementById("appFindBar");
+      if (bar && !bar.hidden) toggleAppFindBar(false);
+    }
   }
 });
 
@@ -327,9 +336,13 @@ let knownTags = []; // [{name, count}], refreshed from /api/tags — also feeds 
 
 async function refreshTags() {
   const { tags } = await api("/api/tags");
-  knownTags = tags;
+  // Most-used tags first by default — far more useful than alphabetical when
+  // picking a filter or an autocomplete suggestion, since the tags actually
+  // worth filtering by tend to be the frequent ones.
+  const sorted = [...tags].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  knownTags = sorted;
   const options = '<option value="">Tags</option>' +
-    tags.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.count})</option>`).join("");
+    sorted.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.count})</option>`).join("");
   for (const sel of [tagFilter, libraryTagFilter]) {
     const current = sel.value;
     sel.innerHTML = options;
@@ -393,8 +406,12 @@ function enhanceSelect(selectEl) {
     const list = document.createElement("div");
     list.className = "combo-list";
     const needle = foldText(filterText || "");
+    // The empty/placeholder option (e.g. the "Tags" entry that clears a tag
+    // filter) duplicates the trigger button's own label when shown as a row,
+    // so it's left out of the list; a separate "Clear" link covers resetting.
     let first = true;
     for (const opt of selectEl.options) {
+      if (opt.value === "") continue;
       if (needle && !foldText(opt.text).includes(needle)) continue;
       const item = document.createElement("div");
       item.className = "combo-option" + (opt.value === selectEl.value ? " selected" : "") + (first ? " highlight" : "");
@@ -414,6 +431,14 @@ function enhanceSelect(selectEl) {
   }
   function openPopup() {
     popup.innerHTML = "";
+    const emptyOpt = [...selectEl.options].find(o => o.value === "");
+    if (emptyOpt && selectEl.value !== "") {
+      const clear = document.createElement("div");
+      clear.className = "combo-clear";
+      clear.textContent = "Clear";
+      clear.addEventListener("mousedown", (e) => { e.preventDefault(); selectOption(emptyOpt); });
+      popup.appendChild(clear);
+    }
     const useSearch = selectEl.options.length > 6;
     if (useSearch) {
       const search = document.createElement("input");
@@ -425,7 +450,10 @@ function enhanceSelect(selectEl) {
       search.setAttribute("autocorrect", "off");
       search.spellcheck = false;
       search.addEventListener("input", () => renderList(search.value));
-      search.addEventListener("keydown", onPopupKeydown);
+      // Keydown handling lives solely on the window-capture listener below —
+      // adding it here too made every arrow-key press fire onPopupKeydown
+      // twice (once in the capture phase, once again at the target), so the
+      // highlighted row silently skipped two entries per key press.
       popup.appendChild(search);
       renderList("");
       popup.hidden = false;
@@ -925,7 +953,7 @@ async function runFind(docId) {
   await ensureFindIndex(docId);
   entry.findMatches = entry.pageTexts.filter(pt => pt.folded.includes(needle)).map(pt => pt.page);
   if (!entry.findMatches.length) {
-    countEl.textContent = "0 Treffer";
+    countEl.textContent = "0";
     return;
   }
   entry.findIndex = 0;
@@ -977,6 +1005,131 @@ function initPdfFind(docId) {
     else if (action === "find-close") toggleFindBar(docId, false);
   });
 }
+
+// ---------- generic in-app find (Cmd+F) for every non-PDF view ----------
+// Same "select the real text" approach as the in-PDF find above (see
+// selectMatchOnPage), generalized to walk arbitrary DOM text nodes instead of
+// one page's span layer, so it works on any view (Home, Search, Library,
+// OCR, Settings) without each needing its own search logic, and gets the
+// same dark ::selection highlight and Cmd+C-copies-the-match behavior.
+let appFindMatches = [];
+let appFindIndex = -1;
+
+function collectFoldedText(rootEl) {
+  const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      const tag = node.parentElement?.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE") return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  let folded = "";
+  const toOriginal = []; // folded-char index -> {node, offset in that node}
+  let node;
+  while ((node = walker.nextNode())) {
+    const text = node.nodeValue;
+    for (let i = 0; i < text.length; i++) {
+      const f = foldText(text[i]);
+      for (const ch of f) { folded += ch; toOriginal.push({ node, offset: i }); }
+    }
+  }
+  return { folded, toOriginal };
+}
+
+function findAllMatches(rootEl, needle) {
+  const { folded, toOriginal } = collectFoldedText(rootEl);
+  const matches = [];
+  let from = 0;
+  let at;
+  while ((at = folded.indexOf(needle, from)) !== -1) {
+    const start = toOriginal[at];
+    const end = toOriginal[at + needle.length - 1];
+    matches.push({ startNode: start.node, startOffset: start.offset, endNode: end.node, endOffset: end.offset + 1 });
+    from = at + needle.length;
+  }
+  return matches;
+}
+
+function selectMatch(m) {
+  const range = document.createRange();
+  range.setStart(m.startNode, m.startOffset);
+  range.setEnd(m.endNode, m.endOffset);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  m.startNode.parentElement?.scrollIntoView({ block: "center" });
+}
+
+function toggleAppFindBar(show) {
+  const bar = document.getElementById("appFindBar");
+  const input = document.getElementById("appFindInput");
+  bar.hidden = !show;
+  if (show) {
+    input.focus();
+    input.select();
+  } else {
+    const root = document.getElementById(`view-${activeTabId}`);
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && sel.anchorNode && root?.contains(sel.anchorNode)) sel.removeAllRanges();
+    appFindMatches = [];
+    appFindIndex = -1;
+  }
+}
+
+function runAppFind() {
+  const input = document.getElementById("appFindInput");
+  const countEl = document.getElementById("appFindCount");
+  const root = document.getElementById(`view-${activeTabId}`);
+  const needle = foldText(input.value.trim());
+  const sel = window.getSelection();
+  if (sel.rangeCount) sel.removeAllRanges();
+  appFindMatches = [];
+  appFindIndex = -1;
+  if (!needle || !root) {
+    countEl.textContent = "";
+    return;
+  }
+  appFindMatches = findAllMatches(root, needle);
+  if (!appFindMatches.length) {
+    countEl.textContent = "0";
+    return;
+  }
+  appFindIndex = 0;
+  countEl.textContent = `${appFindIndex + 1} / ${appFindMatches.length}`;
+  selectMatch(appFindMatches[appFindIndex]);
+}
+
+function stepAppFind(dir) {
+  if (!appFindMatches.length) return;
+  appFindIndex = (appFindIndex + dir + appFindMatches.length) % appFindMatches.length;
+  document.getElementById("appFindCount").textContent = `${appFindIndex + 1} / ${appFindMatches.length}`;
+  selectMatch(appFindMatches[appFindIndex]);
+}
+
+(function initAppFind() {
+  const bar = document.getElementById("appFindBar");
+  const input = document.getElementById("appFindInput");
+  let debounce = null;
+  input.addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(runAppFind, 200);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      stepAppFind(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      toggleAppFindBar(false);
+    }
+  });
+  bar.addEventListener("click", (e) => {
+    const action = e.target.closest("[data-action]")?.dataset.action;
+    if (action === "app-find-next") stepAppFind(1);
+    else if (action === "app-find-prev") stepAppFind(-1);
+    else if (action === "app-find-close") toggleAppFindBar(false);
+  });
+})();
 
 function showPdfLoading(docId) {
   document.getElementById(`pdf-loading-${docId}`)?.removeAttribute("hidden");

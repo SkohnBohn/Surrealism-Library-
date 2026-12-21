@@ -188,7 +188,10 @@ body {
   cursor: text;
   transform-origin: 0% 0%;
 }
-.textLayer ::selection { background: var(--text); color: var(--bg); }
+/* Dark highlight everywhere text can be selected — in the PDF text layer
+   (where the underlying glyphs are transparent and only this recolors them
+   visibly) and across the rest of the app's normal, already-dark text. */
+::selection { background: var(--text); color: var(--bg); }
 
 /* home */
 .library-link {
@@ -472,7 +475,9 @@ input[type="text"], select {
   box-shadow: 0 6px 20px rgba(0,0,0,0.18);
 }
 .combo-popup[hidden] { display: none; }
-.combo-search {
+/* ".combo-popup .combo-search" beats the generic input[type="text"] rule's
+   specificity, which otherwise silently won and rendered this at 14px. */
+.combo-popup .combo-search {
   width: 100%;
   font-size: 13px;
   padding: 6px 8px;
@@ -482,6 +487,13 @@ input[type="text"], select {
   margin-bottom: 4px;
 }
 .combo-search:focus { outline: none; border-color: var(--text); }
+.combo-clear {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+  cursor: pointer;
+  padding: 4px 8px 6px;
+}
 .combo-list { max-height: 240px; overflow-y: auto; }
 .combo-option {
   font-size: 13px;

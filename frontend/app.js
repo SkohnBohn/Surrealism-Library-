@@ -267,7 +267,7 @@ function renderResults(results) {
         ${r.matches.map(m => `
           <div class="match-row">
             <span class="match-page" data-action="expand-snippet" data-page="${m.page}" data-expanded="0" title="Klicken für mehr Kontext">Seite ${m.page}</span>
-            <a class="match-open" href="viewer.html?doc=${r.id}&page=${m.page}" target="_blank" title="PDF auf Seite ${m.page} öffnen">○</a>
+            <span class="match-open" data-action="open-at-page" data-page="${m.page}" title="PDF auf Seite ${m.page} öffnen">○</span>
             <div class="match-snippet">${m.snippet}</div>
           </div>
         `).join("")}
@@ -354,6 +354,8 @@ resultsEl.addEventListener("click", async (e) => {
     );
     snippetEl.innerHTML = snippet;
     actionEl.dataset.expanded = "1";
+  } else if (action === "open-at-page") {
+    await api(`/api/documents/${id}/view-at-page?page=${actionEl.dataset.page}`, { method: "POST" });
   } else if (action === "start-rename") {
     const box = docEl.querySelector(".rename-box");
     const input = box.querySelector(".rename-input");

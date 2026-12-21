@@ -6,20 +6,6 @@ import pymupdf as fitz
 _INVALID_CHARS = re.compile(r"[/\x00]")
 
 
-def _split_author(author: str) -> str:
-    author = author.strip()
-    if not author:
-        return ""
-    if "," in author:
-        return author
-    parts = author.split()
-    if len(parts) < 2:
-        return author
-    last = parts[-1]
-    first = " ".join(parts[:-1])
-    return f"{last}, {first}"
-
-
 def _year_from_metadata(meta: dict) -> str:
     for key in ("creationDate", "modDate"):
         value = (meta.get(key) or "").strip()
@@ -29,7 +15,7 @@ def _year_from_metadata(meta: dict) -> str:
     return ""
 
 
-_OWN_FORMAT = re.compile(r"^.+\(\d{4}\):\s*(?P<rest>.+)$")
+_OWN_FORMAT = re.compile(r"^.+\(\d{4}\)\s*:?\s*(?P<rest>.+)$")
 
 
 def _is_plausible_title(title: str) -> bool:
@@ -48,15 +34,19 @@ def suggest_filename(path: Path) -> str:
     finally:
         doc.close()
 
-    author = _split_author(meta.get("author", "") or "")
+    author = (meta.get("author", "") or "").strip()
     meta_title = (meta.get("title", "") or "").strip()
     title = meta_title if _is_plausible_title(meta_title) else _title_from_current_name(path.stem)
     year = _year_from_metadata(meta)
 
+    # Matches the user's own naming convention: "Autor (Jahr) Titel", no
+    # colon and the author left exactly as the PDF metadata has it (not
+    # reformatted into "Nachname, Vorname" — real files are plain names,
+    # several co-authors joined with "&", etc.).
     if author and year:
-        name = f"{author} ({year}): {title}"
+        name = f"{author} ({year}) {title}"
     elif author:
-        name = f"{author}: {title}"
+        name = f"{author} {title}"
     else:
         name = title
 

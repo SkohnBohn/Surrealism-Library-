@@ -1,3 +1,4 @@
+import re
 import subprocess
 import threading
 import unicodedata
@@ -78,6 +79,15 @@ def _fold(s: str) -> str:
     s = unicodedata.normalize("NFKD", s)
     s = "".join(c for c in s if not unicodedata.combining(c))
     return s.lower()
+
+
+_YEAR_RE = re.compile(r"\((\d{4})")
+
+
+def _extract_year(title: str) -> Optional[int]:
+    """Pulls the year out of the "Autor (Jahr) Titel" naming convention."""
+    m = _YEAR_RE.search(title or "")
+    return int(m.group(1)) if m else None
 
 
 def _sanitize_fts_query(q: str, prefix: bool = False) -> str:
@@ -268,8 +278,20 @@ def search(
             params.append(ocr_status)
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
-        query += (" ORDER BY id DESC" if sort == "added_desc" else " ORDER BY title") + " LIMIT 200"
-        for doc in CONN.execute(query, tuple(params)).fetchall():
+        # Year sort pulls the year out of the "Autor (Jahr) Titel" filename
+        # convention in Python (SQLite has no regex support), so it's sorted
+        # here rather than with ORDER BY; everything else stays in SQL.
+        query += " ORDER BY id DESC" if sort == "added_desc" else " ORDER BY title"
+        query += " LIMIT 200"
+        docs = CONN.execute(query, tuple(params)).fetchall()
+        if sort in ("year_asc", "year_desc"):
+            def _year_sort_key(d):
+                year = _extract_year(d["title"])
+                if year is None:
+                    return (1, 0)  # undated documents always sort last
+                return (0, -year if sort == "year_desc" else year)
+            docs = sorted(docs, key=_year_sort_key)
+        for doc in docs:
             results.append(
                 {
                     "id": doc["id"],

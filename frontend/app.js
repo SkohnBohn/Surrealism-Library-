@@ -1,3 +1,6 @@
+import * as pdfjsLib from "./vendor/pdfjs/pdf.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "./vendor/pdfjs/pdf.worker.mjs";
+
 const queryInput = document.getElementById("query");
 const tagFilter = document.getElementById("tagFilter");
 const scanBtn = document.getElementById("scanBtn");
@@ -34,37 +37,51 @@ function escapeHtml(s) {
   }[c]));
 }
 
-// ---------- view switching + Cmd+Left/Right history ----------
-let viewHistory = ["home"];
-let viewHistoryIndex = 0;
-let navigatingHistory = false;
+// ---------- tab system (Übersicht, Suche, PDF-Tabs) + Ctrl+Tab switching ----------
+const tabBar = document.getElementById("tabBar");
+const pdfViewsContainer = document.getElementById("pdfViewsContainer");
+let tabs = [
+  { id: "home", label: "Übersicht", closable: false },
+  { id: "search", label: "Suche", closable: false },
+];
+let activeTabId = "home";
 
-function showView(name) {
-  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
-  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.dataset.view === name));
-  if (!navigatingHistory && viewHistory[viewHistoryIndex] !== name) {
-    viewHistory = viewHistory.slice(0, viewHistoryIndex + 1);
-    viewHistory.push(name);
-    viewHistoryIndex = viewHistory.length - 1;
-  }
-  if (name === "home") refreshHome();
-  if (name === "search") runSearch();
+function renderTabBar() {
+  tabBar.innerHTML = tabs.map(t => `
+    <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.label)}">
+      <span class="tab-label">${escapeHtml(t.label)}</span>
+      ${t.closable ? `<span class="tab-close" data-close-tab="${t.id}">×</span>` : ""}
+    </button>
+  `).join("");
 }
 
-window.addEventListener("keydown", (e) => {
-  if (!e.metaKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-  e.preventDefault();
-  const delta = e.key === "ArrowLeft" ? -1 : 1;
-  const nextIndex = viewHistoryIndex + delta;
-  if (nextIndex < 0 || nextIndex >= viewHistory.length) return;
-  viewHistoryIndex = nextIndex;
-  navigatingHistory = true;
-  showView(viewHistory[viewHistoryIndex]);
-  navigatingHistory = false;
+function showView(id) {
+  if (!tabs.find(t => t.id === id)) return;
+  activeTabId = id;
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${id}`));
+  renderTabBar();
+  if (id === "home") refreshHome();
+  if (id === "search") runSearch();
+}
+
+tabBar.addEventListener("click", (e) => {
+  const closeId = e.target.dataset.closeTab;
+  if (closeId) {
+    e.stopPropagation();
+    closePdfTab(closeId);
+    return;
+  }
+  const tabEl = e.target.closest("[data-tab-id]");
+  if (tabEl) showView(tabEl.dataset.tabId);
 });
 
-document.querySelectorAll(".tab").forEach(tab => {
-  tab.addEventListener("click", () => showView(tab.dataset.view));
+window.addEventListener("keydown", (e) => {
+  if (!e.ctrlKey || e.key !== "Tab") return;
+  e.preventDefault();
+  const idx = tabs.findIndex(t => t.id === activeTabId);
+  const delta = e.shiftKey ? -1 : 1;
+  const nextIdx = (idx + delta + tabs.length) % tabs.length;
+  showView(tabs[nextIdx].id);
 });
 
 document.body.addEventListener("click", (e) => {
@@ -267,7 +284,7 @@ function renderResults(results) {
         ${r.matches.map(m => `
           <div class="match-row">
             <span class="match-page" data-action="expand-snippet" data-page="${m.page}" data-expanded="0" title="Klicken für mehr Kontext">Seite ${m.page}</span>
-            <span class="match-open" data-action="open-at-page" data-page="${m.page}" title="PDF auf Seite ${m.page} öffnen">○</span>
+            <span class="match-open" data-action="open-at-page" data-page="${m.page}" data-filename="${escapeHtml(r.filename)}" title="PDF auf Seite ${m.page} öffnen">○</span>
             <div class="match-snippet">${m.snippet}</div>
           </div>
         `).join("")}
@@ -355,7 +372,7 @@ resultsEl.addEventListener("click", async (e) => {
     snippetEl.innerHTML = snippet;
     actionEl.dataset.expanded = "1";
   } else if (action === "open-at-page") {
-    await api(`/api/documents/${id}/view-at-page?page=${actionEl.dataset.page}`, { method: "POST" });
+    openPdfTab(id, parseInt(actionEl.dataset.page, 10), actionEl.dataset.filename);
   } else if (action === "start-rename") {
     const box = docEl.querySelector(".rename-box");
     const input = box.querySelector(".rename-input");
@@ -400,6 +417,122 @@ resultsEl.addEventListener("keydown", async (e) => {
     e.target.closest(".result").querySelector('[data-action="confirm-rename"]').click();
   }
 });
+
+// ---------- PDF tabs ----------
+// Pages render lazily (only once scrolled near) via IntersectionObserver.
+// Rendering every page upfront caused constant layout shifts in a long
+// document, which made text selection unreliable while it was still going.
+const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered: Map<page, wrapper>, observer }
+
+async function renderPdfPage(pdf, pageNum) {
+  const page = await pdf.getPage(pageNum);
+  const viewport = page.getViewport({ scale: 1.4 });
+
+  const wrapper = document.createElement("div");
+  wrapper.className = "pdf-page";
+  wrapper.style.width = `${viewport.width}px`;
+  wrapper.style.height = `${viewport.height}px`;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = viewport.width;
+  canvas.height = viewport.height;
+  const ctx = canvas.getContext("2d");
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  wrapper.appendChild(canvas);
+
+  const textLayerDiv = document.createElement("div");
+  textLayerDiv.className = "textLayer";
+  // pdf.js sizes the text layer via calc(var(--scale-factor) * pageWidth),
+  // so without this custom property the layer collapses to 0×0 and nothing
+  // is selectable even though the (invisible) text spans do get rendered.
+  textLayerDiv.style.setProperty("--scale-factor", viewport.scale);
+  wrapper.appendChild(textLayerDiv);
+  const textContent = await page.getTextContent();
+  pdfjsLib.renderTextLayer({ textContentSource: textContent, container: textLayerDiv, viewport });
+
+  return wrapper;
+}
+
+async function renderSlot(docId, pageNum) {
+  const entry = openPdfDocs.get(docId);
+  if (!entry || entry.rendered.has(pageNum)) return;
+  entry.rendered.set(pageNum, null); // mark in-flight so it isn't rendered twice
+  const wrapper = await renderPdfPage(entry.pdf, pageNum);
+  const slot = entry.slots[pageNum - 1];
+  entry.observer.unobserve(slot);
+  wrapper.style.width = slot.style.width;
+  wrapper.style.height = slot.style.height;
+  slot.replaceWith(wrapper);
+  entry.slots[pageNum - 1] = wrapper;
+  entry.rendered.set(pageNum, wrapper);
+}
+
+async function openPdfTab(docId, page, filename) {
+  const tabId = `pdf-${docId}`;
+  if (!tabs.find(t => t.id === tabId)) {
+    tabs.push({ id: tabId, label: filenameStem(filename), closable: true, docId });
+    const section = document.createElement("section");
+    section.className = "view pdf-view";
+    section.id = `view-${tabId}`;
+    section.innerHTML = `<div class="pdf-scroll" id="pdf-scroll-${docId}"><div class="pdf-status">Lade PDF…</div></div>`;
+    pdfViewsContainer.appendChild(section);
+  }
+  showView(tabId);
+
+  let entry = openPdfDocs.get(docId);
+  if (!entry) {
+    entry = { rendered: new Map(), slots: [] };
+    openPdfDocs.set(docId, entry);
+    const pdf = await pdfjsLib.getDocument(`/api/documents/${docId}/file`).promise;
+    entry.pdf = pdf;
+    // Most documents use one page size throughout; using page 1's size for
+    // every placeholder means the scroll position is correct immediately,
+    // with no jumping as the real pages render in.
+    const firstPage = await pdf.getPage(1);
+    const vp = firstPage.getViewport({ scale: 1.4 });
+
+    const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
+    scrollEl.innerHTML = "";
+    const observer = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) renderSlot(docId, parseInt(e.target.dataset.page, 10));
+      }
+    }, { root: scrollEl, rootMargin: "1000px 0px" });
+    entry.observer = observer;
+
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const slot = document.createElement("div");
+      slot.className = "pdf-page-slot";
+      slot.dataset.page = p;
+      slot.style.width = `${vp.width}px`;
+      slot.style.height = `${vp.height}px`;
+      scrollEl.appendChild(slot);
+      entry.slots.push(slot);
+      observer.observe(slot);
+    }
+  }
+
+  const target = Math.min(Math.max(page, 1), entry.slots.length);
+  entry.slots[target - 1].scrollIntoView({ block: "start" });
+}
+
+function closePdfTab(tabId) {
+  const idx = tabs.findIndex(t => t.id === tabId);
+  if (idx === -1) return;
+  const docId = tabs[idx].docId;
+  const wasActive = activeTabId === tabId;
+  tabs.splice(idx, 1);
+  document.getElementById(`view-${tabId}`)?.remove();
+  const entry = openPdfDocs.get(docId);
+  if (entry?.observer) entry.observer.disconnect();
+  if (entry?.pdf) entry.pdf.destroy();
+  openPdfDocs.delete(docId);
+  if (wasActive) {
+    showView(tabs[Math.max(0, idx - 1)].id);
+  } else {
+    renderTabBar();
+  }
+}
 
 (async function init() {
   await refreshTags();

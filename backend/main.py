@@ -445,27 +445,6 @@ def open_document(doc_id: int):
     return {"status": "ok"}
 
 
-@app.post("/api/documents/{doc_id}/view-at-page")
-def view_document_at_page(doc_id: int, page: int = 1):
-    row = CONN.execute("SELECT filename FROM documents WHERE id = ?", (doc_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "document not found")
-    import webview
-
-    # create_window only opens immediately when webview.start() is already
-    # running the GUI loop (the native desktop app); outside of it (e.g. a
-    # plain uvicorn test instance) it just registers the window inertly.
-    webview.create_window(
-        f"Seite {page} – {row['filename']}",
-        f"http://127.0.0.1:{CONFIG['port']}/viewer.html?doc={doc_id}&page={page}",
-        width=820,
-        height=920,
-        min_size=(500, 400),
-        text_select=True,
-    )
-    return {"status": "ok"}
-
-
 @app.get("/api/documents/{doc_id}/file")
 def get_document_file(doc_id: int):
     row = CONN.execute("SELECT path, filename FROM documents WHERE id = ?", (doc_id,)).fetchone()

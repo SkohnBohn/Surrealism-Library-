@@ -162,6 +162,7 @@ def search(
     tag: Optional[str] = None,
     read_status: Optional[str] = None,
     ocr_status: Optional[str] = None,
+    sort: str = "title",
 ):
     tag_doc_ids: Optional[set] = None
     if tag:
@@ -267,7 +268,7 @@ def search(
             params.append(ocr_status)
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY title LIMIT 200"
+        query += (" ORDER BY id DESC" if sort == "added_desc" else " ORDER BY title") + " LIMIT 200"
         for doc in CONN.execute(query, tuple(params)).fetchall():
             results.append(
                 {

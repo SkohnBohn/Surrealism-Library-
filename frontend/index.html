@@ -8,26 +8,18 @@
 <body>
   <nav class="topnav">
     <div class="brand">Surrealismus-Bibliothek</div>
-    <div class="tabs" id="tabBar"></div>
+    <div class="nav-right">
+      <button id="tintToggle" class="tint-toggle" title="Seitenfarbe" hidden></button>
+      <div class="tabs" id="tabBar"></div>
+    </div>
   </nav>
 
+  <div id="viewport">
   <section id="view-home" class="view">
-    <div class="tiles">
-      <div class="tile" data-action="goto-search" data-filter="">
-        <div class="tile-number" id="tile-total">–</div>
-        <div class="tile-label">Dokumente insgesamt</div>
-      </div>
-      <div class="tile" data-action="goto-search" data-filter="read_status=unread">
-        <div class="tile-number" id="tile-unread">–</div>
-        <div class="tile-label">ungelesen</div>
-      </div>
-      <div class="tile" data-action="goto-search" data-filter="read_status=partial">
-        <div class="tile-number" id="tile-partial">–</div>
-        <div class="tile-label">teils gelesen</div>
-      </div>
-      <div class="tile" data-action="goto-search" data-filter="read_status=read">
-        <div class="tile-number" id="tile-read">–</div>
-        <div class="tile-label">gelesen</div>
+    <div class="panel">
+      <div class="library-link" data-action="goto-library">
+        <span class="library-link-title">Bibliothek</span>
+        <span class="library-link-sub" id="library-link-sub">– Dokumente</span>
       </div>
     </div>
 
@@ -114,7 +106,27 @@
     <main id="results"></main>
   </section>
 
+  <section id="view-library" class="view">
+    <div class="searchbar">
+      <select id="libraryTagFilter"><option value="">alle Tags</option></select>
+      <select id="librarySortSelect">
+        <option value="title">Titel A–Z</option>
+        <option value="added_desc">zuletzt hinzugefügt</option>
+      </select>
+      <button id="scanBtnLibrary">Ordner scannen</button>
+    </div>
+    <div class="filter-row" id="libraryReadFilterRow">
+      <button class="pill active" data-read-status="">alle</button>
+      <button class="pill" data-read-status="unread">ungelesen</button>
+      <button class="pill" data-read-status="partial">teils gelesen</button>
+      <button class="pill" data-read-status="read">gelesen</button>
+    </div>
+
+    <main id="libraryResults"></main>
+  </section>
+
   <div id="pdfViewsContainer"></div>
+  </div>
 
 <script type="module" src="app.js"></script>
 </body>

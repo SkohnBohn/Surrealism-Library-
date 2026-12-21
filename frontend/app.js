@@ -41,15 +41,16 @@ function escapeHtml(s) {
 const tabBar = document.getElementById("tabBar");
 const pdfViewsContainer = document.getElementById("pdfViewsContainer");
 let tabs = [
-  { id: "home", label: "🏠", title: "Übersicht", closable: false },
-  { id: "search", label: "🔍", title: "Suche", closable: false },
+  { id: "home", icon: "home", title: "Übersicht", closable: false },
+  { id: "library", label: "Bibliothek", closable: false },
+  { id: "search", icon: "search", title: "Suche", closable: false },
 ];
 let activeTabId = "home";
 
 function renderTabBar() {
   tabBar.innerHTML = tabs.map(t => `
-    <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.title || t.label)}">
-      <span class="tab-label">${escapeHtml(t.label)}</span>
+    <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.title || t.label || "")}">
+      <span class="tab-label">${t.icon ? `<span class="tab-icon tab-icon-${t.icon}"></span>` : escapeHtml(t.label)}</span>
       ${t.closable ? `<span class="tab-close" data-close-tab="${t.id}">×</span>` : ""}
     </button>
   `).join("");
@@ -60,8 +61,10 @@ function showView(id) {
   activeTabId = id;
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${id}`));
   renderTabBar();
+  tintToggleBtn.hidden = !id.startsWith("pdf-");
   if (id === "home") refreshHome();
   if (id === "search") runSearch();
+  if (id === "library") runLibrary();
 }
 
 tabBar.addEventListener("click", (e) => {
@@ -85,6 +88,10 @@ window.addEventListener("keydown", (e) => {
 });
 
 document.body.addEventListener("click", (e) => {
+  if (e.target.closest('[data-action="goto-library"]')) {
+    showView("library");
+    return;
+  }
   const gotoEl = e.target.closest('[data-action="goto-search"]');
   if (!gotoEl) return;
   const filter = gotoEl.dataset.filter || "";
@@ -105,8 +112,10 @@ function ensureStatusPoll(s) {
         clearInterval(statusPollTimer);
         statusPollTimer = null;
       }
-      if (document.getElementById("view-search").classList.contains("active")) {
+      if (activeTabId === "search") {
         runSearch();
+      } else if (activeTabId === "library") {
+        runLibrary();
       } else {
         refreshHome();
       }
@@ -117,10 +126,7 @@ function ensureStatusPoll(s) {
 // ---------- home ----------
 async function refreshHome() {
   const s = await api("/api/status");
-  document.getElementById("tile-total").textContent = s.total_documents;
-  document.getElementById("tile-unread").textContent = s.read_counts.unread;
-  document.getElementById("tile-partial").textContent = s.read_counts.partial;
-  document.getElementById("tile-read").textContent = s.read_counts.read;
+  document.getElementById("library-link-sub").textContent = `${s.total_documents} Dokument(e)`;
   const { folders } = await api("/api/folders");
   document.getElementById("folderList").innerHTML = folders
     .map(f => `<div class="folder-row"><code>${escapeHtml(f)}</code></div>`).join("");
@@ -129,7 +135,7 @@ async function refreshHome() {
   if (s.scanning) {
     info.textContent = "scanne…";
   } else if (s.last_scan) {
-    info.textContent = `letzter Scan: +${s.last_scan.added} neu, ${s.last_scan.updated} aktualisiert, ${s.last_scan.removed} entfernt, ${s.last_scan.errors} Fehler`;
+    info.textContent = `letzter Scan: +${s.last_scan.added} neu, ${s.last_scan.updated} aktualisiert, ${s.last_scan.renamed || 0} umbenannt, ${s.last_scan.removed} entfernt, ${s.last_scan.errors} Fehler`;
   } else {
     info.textContent = "";
   }
@@ -231,13 +237,21 @@ newFolderInput.addEventListener("keydown", (e) => {
   if (e.key === "Escape") addFolderBox.querySelector('[data-action="cancel-folder"]').click();
 });
 
-// ---------- search ----------
+// ---------- search & library (shared result-list rendering) ----------
+const libraryResultsEl = document.getElementById("libraryResults");
+const libraryTagFilter = document.getElementById("libraryTagFilter");
+const librarySortSelect = document.getElementById("librarySortSelect");
+let libraryReadStatusFilter = "";
+
 async function refreshTags() {
   const { tags } = await api("/api/tags");
-  const current = tagFilter.value;
-  tagFilter.innerHTML = '<option value="">alle Tags</option>' +
+  const options = '<option value="">alle Tags</option>' +
     tags.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.count})</option>`).join("");
-  tagFilter.value = current;
+  for (const sel of [tagFilter, libraryTagFilter]) {
+    const current = sel.value;
+    sel.innerHTML = options;
+    sel.value = current;
+  }
 }
 
 document.querySelectorAll("#readFilterRow .pill").forEach(pill => {
@@ -249,17 +263,26 @@ document.querySelectorAll("#readFilterRow .pill").forEach(pill => {
   });
 });
 
+document.querySelectorAll("#libraryReadFilterRow .pill").forEach(pill => {
+  pill.addEventListener("click", () => {
+    libraryReadStatusFilter = pill.dataset.readStatus;
+    document.querySelectorAll("#libraryReadFilterRow .pill").forEach(p => p.classList.remove("active"));
+    pill.classList.add("active");
+    runLibrary();
+  });
+});
+
 function nextReadStatus(current) {
   const i = READ_ORDER.indexOf(current);
   return READ_ORDER[(i + 1) % READ_ORDER.length];
 }
 
-function renderResults(results) {
+function renderResults(containerEl, results) {
   if (!results.length) {
-    resultsEl.innerHTML = '<div class="empty">Keine Treffer.</div>';
+    containerEl.innerHTML = '<div class="empty">Keine Treffer.</div>';
     return;
   }
-  resultsEl.innerHTML = results.map(r => {
+  containerEl.innerHTML = results.map(r => {
     const collapsible = r.matches.length > 1;
     const collapsed = r.matches.length > COLLAPSE_THRESHOLD;
     return `
@@ -268,6 +291,7 @@ function renderResults(results) {
         <div>
           ${collapsible ? `<span class="result-collapse" data-action="toggle-collapse">${collapsed ? "▸" : "▾"}</span>` : ""}
           <span class="result-title filename-text" data-action="open">${escapeHtml(filenameStem(r.filename))}</span>
+          <span class="match-open" data-action="open-at-page" data-page="1" data-filename="${escapeHtml(r.filename)}" title="PDF im Tab öffnen">○</span>
         </div>
         <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Klicken zum Ändern">${READ_LABELS[r.read_status]}</span>
       </div>
@@ -310,7 +334,18 @@ async function runSearch() {
   if (readStatusFilter) params.set("read_status", readStatusFilter);
   if (ocrStatusFilter) params.set("ocr_status", ocrStatusFilter);
   const { results } = await api("/api/search?" + params.toString());
-  renderResults(results);
+  renderResults(resultsEl, results);
+  if (!statusPollTimer) ensureStatusPoll(await api("/api/status"));
+}
+
+async function runLibrary() {
+  const tag = libraryTagFilter.value;
+  const params = new URLSearchParams();
+  if (tag) params.set("tag", tag);
+  if (libraryReadStatusFilter) params.set("read_status", libraryReadStatusFilter);
+  params.set("sort", librarySortSelect.value);
+  const { results } = await api("/api/search?" + params.toString());
+  renderResults(libraryResultsEl, results);
   if (!statusPollTimer) ensureStatusPoll(await api("/api/status"));
 }
 
@@ -319,113 +354,128 @@ queryInput.addEventListener("input", () => {
   debounceTimer = setTimeout(runSearch, 250);
 });
 tagFilter.addEventListener("change", runSearch);
-
-resultsEl.addEventListener("click", async (e) => {
-  const actionEl = e.target.closest("[data-action]");
-  if (!actionEl) return;
-  const action = actionEl.dataset.action;
-  const docEl = actionEl.closest(".result");
-  const id = docEl.dataset.id;
-
-  if (action === "open") {
-    await api(`/api/documents/${id}/open`, { method: "POST" });
-  } else if (action === "toggle-collapse") {
-    const matchList = docEl.querySelector(".match-list");
-    matchList.hidden = !matchList.hidden;
-    actionEl.textContent = matchList.hidden ? "▸" : "▾";
-  } else if (action === "cycle-read") {
-    const next = nextReadStatus(actionEl.classList.contains("read-unread") ? "unread"
-      : actionEl.classList.contains("read-partial") ? "partial" : "read");
-    await api(`/api/documents/${id}/read-status`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: next }),
-    });
-    actionEl.className = `read-badge read-${next}`;
-    actionEl.textContent = READ_LABELS[next];
-  } else if (action === "remove-tag") {
-    await api(`/api/documents/${id}/tags/${encodeURIComponent(actionEl.dataset.tag)}`, { method: "DELETE" });
-    runSearch();
-    refreshTags();
-  } else if (action === "ocr") {
-    if (!actionEl.textContent.trim()) return;
-    actionEl.className = "ocr-badge ocr-running";
-    actionEl.textContent = "OCR läuft…";
-    try {
-      await api(`/api/documents/${id}/ocr`, { method: "POST" });
-      ensureStatusPoll(await api("/api/status"));
-    } catch (err) {
-      actionEl.className = "ocr-badge ocr-failed";
-      actionEl.textContent = "OCR fehlgeschlagen – erneut";
-    }
-  } else if (action === "expand-snippet") {
-    const snippetEl = actionEl.closest(".match-row").querySelector(".match-snippet");
-    if (actionEl.dataset.expanded === "1") {
-      snippetEl.innerHTML = actionEl.dataset.compact;
-      actionEl.dataset.expanded = "0";
-      return;
-    }
-    actionEl.dataset.compact = snippetEl.innerHTML;
-    const { snippet } = await api(
-      `/api/documents/${id}/snippet?page=${actionEl.dataset.page}&q=${encodeURIComponent(queryInput.value)}`
-    );
-    snippetEl.innerHTML = snippet;
-    actionEl.dataset.expanded = "1";
-  } else if (action === "open-at-page") {
-    openPdfTab(id, parseInt(actionEl.dataset.page, 10), actionEl.dataset.filename);
-  } else if (action === "start-rename") {
-    const box = docEl.querySelector(".rename-box");
-    const input = box.querySelector(".rename-input");
-    box.hidden = false;
-    actionEl.hidden = true;
-    const { suggested_filename } = await api(`/api/documents/${id}/rename-suggestion`);
-    input.value = suggested_filename;
-    input.focus();
-    input.select();
-  } else if (action === "cancel-rename") {
-    const box = docEl.querySelector(".rename-box");
-    box.hidden = true;
-    docEl.querySelector(".rename-link").hidden = false;
-  } else if (action === "confirm-rename") {
-    const input = docEl.querySelector(".rename-input");
-    const { filename } = await api(`/api/documents/${id}/rename`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename: input.value }),
-    });
-    docEl.querySelector(".result-title").textContent = filenameStem(filename);
-    docEl.querySelector(".rename-box").hidden = true;
-    docEl.querySelector(".rename-link").hidden = false;
-  }
+libraryTagFilter.addEventListener("change", runLibrary);
+librarySortSelect.addEventListener("change", runLibrary);
+document.getElementById("scanBtnLibrary").addEventListener("click", async () => {
+  await api("/api/scan", { method: "POST" });
+  runLibrary();
 });
 
-resultsEl.addEventListener("keydown", async (e) => {
-  if (e.key === "Enter" && e.target.dataset.action === "add-tag") {
-    const name = e.target.value.trim();
-    if (!name) return;
-    const docEl = e.target.closest(".result");
-    await api(`/api/documents/${docEl.dataset.id}/tags`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    e.target.value = "";
-    runSearch();
-    refreshTags();
-  }
-  if (e.key === "Enter" && e.target.classList.contains("rename-input")) {
-    e.target.closest(".result").querySelector('[data-action="confirm-rename"]').click();
-  }
-});
+// Both the search results list and the library list share this exact row markup
+// and behaviour (tags, read status, rename, OCR, …) — only the data source and
+// the "refresh after a change" callback differ.
+function wireResultList(containerEl, refreshFn, getQuery) {
+  containerEl.addEventListener("click", async (e) => {
+    const actionEl = e.target.closest("[data-action]");
+    if (!actionEl) return;
+    const action = actionEl.dataset.action;
+    const docEl = actionEl.closest(".result");
+    const id = docEl.dataset.id;
+
+    if (action === "open") {
+      await api(`/api/documents/${id}/open`, { method: "POST" });
+    } else if (action === "toggle-collapse") {
+      const matchList = docEl.querySelector(".match-list");
+      matchList.hidden = !matchList.hidden;
+      actionEl.textContent = matchList.hidden ? "▸" : "▾";
+    } else if (action === "cycle-read") {
+      const next = nextReadStatus(actionEl.classList.contains("read-unread") ? "unread"
+        : actionEl.classList.contains("read-partial") ? "partial" : "read");
+      await api(`/api/documents/${id}/read-status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: next }),
+      });
+      actionEl.className = `read-badge read-${next}`;
+      actionEl.textContent = READ_LABELS[next];
+    } else if (action === "remove-tag") {
+      await api(`/api/documents/${id}/tags/${encodeURIComponent(actionEl.dataset.tag)}`, { method: "DELETE" });
+      refreshFn();
+      refreshTags();
+    } else if (action === "ocr") {
+      if (!actionEl.textContent.trim()) return;
+      actionEl.className = "ocr-badge ocr-running";
+      actionEl.textContent = "OCR läuft…";
+      try {
+        await api(`/api/documents/${id}/ocr`, { method: "POST" });
+        ensureStatusPoll(await api("/api/status"));
+      } catch (err) {
+        actionEl.className = "ocr-badge ocr-failed";
+        actionEl.textContent = "OCR fehlgeschlagen – erneut";
+      }
+    } else if (action === "expand-snippet") {
+      const snippetEl = actionEl.closest(".match-row").querySelector(".match-snippet");
+      if (actionEl.dataset.expanded === "1") {
+        snippetEl.innerHTML = actionEl.dataset.compact;
+        actionEl.dataset.expanded = "0";
+        return;
+      }
+      actionEl.dataset.compact = snippetEl.innerHTML;
+      const { snippet } = await api(
+        `/api/documents/${id}/snippet?page=${actionEl.dataset.page}&q=${encodeURIComponent(getQuery())}`
+      );
+      snippetEl.innerHTML = snippet;
+      actionEl.dataset.expanded = "1";
+    } else if (action === "open-at-page") {
+      openPdfTab(id, parseInt(actionEl.dataset.page, 10), actionEl.dataset.filename);
+    } else if (action === "start-rename") {
+      const box = docEl.querySelector(".rename-box");
+      const input = box.querySelector(".rename-input");
+      box.hidden = false;
+      actionEl.hidden = true;
+      const { suggested_filename } = await api(`/api/documents/${id}/rename-suggestion`);
+      input.value = suggested_filename;
+      input.focus();
+      input.select();
+    } else if (action === "cancel-rename") {
+      const box = docEl.querySelector(".rename-box");
+      box.hidden = true;
+      docEl.querySelector(".rename-link").hidden = false;
+    } else if (action === "confirm-rename") {
+      const input = docEl.querySelector(".rename-input");
+      const { filename } = await api(`/api/documents/${id}/rename`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: input.value }),
+      });
+      docEl.querySelector(".result-title").textContent = filenameStem(filename);
+      docEl.querySelector(".rename-box").hidden = true;
+      docEl.querySelector(".rename-link").hidden = false;
+    }
+  });
+
+  containerEl.addEventListener("keydown", async (e) => {
+    if (e.key === "Enter" && e.target.dataset.action === "add-tag") {
+      const name = e.target.value.trim();
+      if (!name) return;
+      const docEl = e.target.closest(".result");
+      await api(`/api/documents/${docEl.dataset.id}/tags`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      e.target.value = "";
+      refreshFn();
+      refreshTags();
+    }
+    if (e.key === "Enter" && e.target.classList.contains("rename-input")) {
+      e.target.closest(".result").querySelector('[data-action="confirm-rename"]').click();
+    }
+  });
+}
+
+wireResultList(resultsEl, runSearch, () => queryInput.value);
+wireResultList(libraryResultsEl, runLibrary, () => "");
 
 // ---------- PDF tabs ----------
 // Pages render lazily (only once scrolled near) via IntersectionObserver.
 // Rendering every page upfront caused constant layout shifts in a long
 // document, which made text selection unreliable while it was still going.
-const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered, observer, zoom, vp1 }
+const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered, observer, zoom, liveZoom, vp1, pagesEl }
 const BASE_SCALE = 1.4;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 4;
+const ZOOM_COMMIT_DELAY = 220; // ms of no wheel ticks before a live zoom is re-rendered crisp
 
 // Tints only near-white, near-gray pixels (the paper background) towards the
 // app's yellow, leaving saturated/colored pixels (photos, artwork reproductions)
@@ -434,6 +484,25 @@ const PAGE_TINT = [0xf5, 0xd1, 0x20]; // must match --bg in style.css
 const PAGE_TINT_LOW = 215;
 const PAGE_TINT_SATURATION_MAX = 18;
 let tintEnabled = localStorage.getItem("pdfTintEnabled") !== "false";
+
+const tintToggleBtn = document.getElementById("tintToggle");
+tintToggleBtn.classList.toggle("on", tintEnabled);
+tintToggleBtn.addEventListener("click", () => {
+  tintEnabled = !tintEnabled;
+  localStorage.setItem("pdfTintEnabled", String(tintEnabled));
+  tintToggleBtn.classList.toggle("on", tintEnabled);
+  // Re-render every currently materialized page so the change is visible right away.
+  // Snapshot the keys first: renderSlot() re-inserts into entry.rendered right as
+  // it starts, and mutating a Map while iterating it live would revisit that same
+  // re-inserted key forever.
+  for (const [docId, entry] of openPdfDocs) {
+    const pageNums = Array.from(entry.rendered.keys());
+    for (const pageNum of pageNums) {
+      entry.rendered.delete(pageNum);
+      renderSlot(docId, pageNum);
+    }
+  }
+});
 
 function tintPageBackground(ctx, width, height) {
   const imageData = ctx.getImageData(0, 0, width, height);
@@ -448,23 +517,6 @@ function tintPageBackground(ctx, width, height) {
     d[i + 2] = b + (PAGE_TINT[2] - b) * t;
   }
   ctx.putImageData(imageData, 0, 0);
-}
-
-function toggleTint() {
-  tintEnabled = !tintEnabled;
-  localStorage.setItem("pdfTintEnabled", String(tintEnabled));
-  document.querySelectorAll(".tint-toggle").forEach(el => el.classList.toggle("on", tintEnabled));
-  // Re-render every currently materialized page so the change is visible right away.
-  // Snapshot the keys first: renderSlot() re-inserts into entry.rendered right as
-  // it starts, and mutating a Map while iterating it live would revisit that same
-  // re-inserted key forever.
-  for (const [docId, entry] of openPdfDocs) {
-    const pageNums = Array.from(entry.rendered.keys());
-    for (const pageNum of pageNums) {
-      entry.rendered.delete(pageNum);
-      renderSlot(docId, pageNum);
-    }
-  }
 }
 
 async function renderPdfPage(pdf, pageNum, scale) {
@@ -524,7 +576,7 @@ function rebuildPdfPagesAtZoom(docId) {
   const oldScrollTop = scrollEl.scrollTop;
 
   entry.observer.disconnect();
-  scrollEl.innerHTML = "";
+  entry.pagesEl.innerHTML = "";
   entry.rendered = new Map();
   entry.slots = [];
 
@@ -543,7 +595,7 @@ function rebuildPdfPagesAtZoom(docId) {
     slot.dataset.page = p;
     slot.style.width = `${width}px`;
     slot.style.height = `${height}px`;
-    scrollEl.appendChild(slot);
+    entry.pagesEl.appendChild(slot);
     entry.slots.push(slot);
     observer.observe(slot);
   }
@@ -555,9 +607,39 @@ function setZoom(docId, newZoom) {
   const entry = openPdfDocs.get(docId);
   if (!entry) return;
   newZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, newZoom));
+  entry.liveZoom = newZoom;
   if (Math.abs(newZoom - entry.zoom) < 0.001) return;
   entry.zoom = newZoom;
   rebuildPdfPagesAtZoom(docId);
+}
+
+// Trackpad pinch fires a rapid stream of wheel events with ctrlKey set. Rebuilding
+// (re-rendering every visible page at the new resolution) on every single tick is
+// what made zooming feel laggy/steppy before — instead each tick only applies a
+// cheap CSS transform for instant, GPU-smooth visual feedback (like Preview/Safari),
+// and the real, crisp re-render is debounced to once the gesture settles.
+function wheelZoomHandler(docId) {
+  return (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const entry = openPdfDocs.get(docId);
+    if (!entry) return;
+    const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
+    const rect = scrollEl.getBoundingClientRect();
+    const originX = e.clientX - rect.left;
+    const originY = e.clientY - rect.top + scrollEl.scrollTop;
+
+    const newLiveZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, entry.liveZoom * (1 - e.deltaY * 0.01)));
+    entry.liveZoom = newLiveZoom;
+    entry.pagesEl.style.transformOrigin = `${originX}px ${originY}px`;
+    entry.pagesEl.style.transform = `scale(${newLiveZoom / entry.zoom})`;
+
+    clearTimeout(entry.zoomCommitTimer);
+    entry.zoomCommitTimer = setTimeout(() => {
+      entry.pagesEl.style.transform = "";
+      setZoom(docId, entry.liveZoom);
+    }, ZOOM_COMMIT_DELAY);
+  };
 }
 
 async function openPdfTab(docId, page, filename) {
@@ -568,17 +650,17 @@ async function openPdfTab(docId, page, filename) {
     section.className = "view pdf-view";
     section.id = `view-${tabId}`;
     section.innerHTML = `
-      <button class="tint-toggle ${tintEnabled ? "on" : ""}" data-action="toggle-tint" title="Seitenfarbe"></button>
-      <div class="pdf-scroll" id="pdf-scroll-${docId}"><div class="pdf-status">Lade PDF…</div></div>
+      <div class="pdf-scroll" id="pdf-scroll-${docId}">
+        <div class="pdf-pages" id="pdf-pages-${docId}"><div class="pdf-status">Lade PDF…</div></div>
+      </div>
     `;
     pdfViewsContainer.appendChild(section);
-    section.querySelector(".tint-toggle").addEventListener("click", toggleTint);
   }
   showView(tabId);
 
   let entry = openPdfDocs.get(docId);
   if (!entry) {
-    entry = { rendered: new Map(), slots: [], zoom: 1 };
+    entry = { rendered: new Map(), slots: [], zoom: 1, liveZoom: 1 };
     openPdfDocs.set(docId, entry);
     const pdf = await pdfjsLib.getDocument(`/api/documents/${docId}/file`).promise;
     entry.pdf = pdf;
@@ -590,7 +672,9 @@ async function openPdfTab(docId, page, filename) {
     entry.vp1 = firstPage.getViewport({ scale: BASE_SCALE });
 
     const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
-    scrollEl.innerHTML = "";
+    const pagesEl = document.getElementById(`pdf-pages-${docId}`);
+    entry.pagesEl = pagesEl;
+    pagesEl.innerHTML = "";
     const observer = new IntersectionObserver((entries) => {
       for (const e of entries) {
         if (e.isIntersecting) renderSlot(docId, parseInt(e.target.dataset.page, 10));
@@ -604,17 +688,12 @@ async function openPdfTab(docId, page, filename) {
       slot.dataset.page = p;
       slot.style.width = `${entry.vp1.width}px`;
       slot.style.height = `${entry.vp1.height}px`;
-      scrollEl.appendChild(slot);
+      pagesEl.appendChild(slot);
       entry.slots.push(slot);
       observer.observe(slot);
     }
 
-    // Pinch-to-zoom on a trackpad fires wheel events with ctrlKey set.
-    scrollEl.addEventListener("wheel", (e) => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      setZoom(docId, entry.zoom * (1 - e.deltaY * 0.01));
-    }, { passive: false });
+    scrollEl.addEventListener("wheel", wheelZoomHandler(docId), { passive: false });
   }
 
   const target = Math.min(Math.max(page, 1), entry.slots.length);
@@ -630,6 +709,7 @@ function closePdfTab(tabId) {
   document.getElementById(`view-${tabId}`)?.remove();
   const entry = openPdfDocs.get(docId);
   if (entry?.observer) entry.observer.disconnect();
+  if (entry?.zoomCommitTimer) clearTimeout(entry.zoomCommitTimer);
   if (entry?.pdf) entry.pdf.destroy();
   openPdfDocs.delete(docId);
   if (wasActive) {

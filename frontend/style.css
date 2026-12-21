@@ -206,12 +206,23 @@ input[type="text"], select {
 .match-snippet { cursor: text; user-select: text; }
 .match-page[data-action="expand-snippet"] { cursor: pointer; }
 .match-page {
-  display: block;
+  display: inline-block;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
   margin-bottom: 1px;
 }
+.match-open {
+  display: inline-block;
+  margin-left: 6px;
+  margin-bottom: 1px;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  text-decoration: none;
+}
+.match-open:hover { color: var(--text); }
 .match-snippet mark { background: var(--highlight); padding: 0 2px; border-radius: 2px; }
 
 .tags { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }

@@ -267,6 +267,7 @@ function renderResults(results) {
         ${r.matches.map(m => `
           <div class="match-row">
             <span class="match-page" data-action="expand-snippet" data-page="${m.page}" data-expanded="0" title="Klicken für mehr Kontext">Seite ${m.page}</span>
+            <a class="match-open" href="viewer.html?doc=${r.id}&page=${m.page}" target="_blank" title="PDF auf Seite ${m.page} öffnen">○</a>
             <div class="match-snippet">${m.snippet}</div>
           </div>
         `).join("")}

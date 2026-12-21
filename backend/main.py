@@ -6,6 +6,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -442,6 +443,14 @@ def open_document(doc_id: int):
         raise HTTPException(404, "document not found")
     subprocess.run(["open", row["path"]])
     return {"status": "ok"}
+
+
+@app.get("/api/documents/{doc_id}/file")
+def get_document_file(doc_id: int):
+    row = CONN.execute("SELECT path, filename FROM documents WHERE id = ?", (doc_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "document not found")
+    return FileResponse(row["path"], media_type="application/pdf", filename=row["filename"])
 
 
 app.mount("/", StaticFiles(directory=str(PROJECT_ROOT / "frontend"), html=True), name="frontend")

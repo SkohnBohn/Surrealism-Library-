@@ -32,7 +32,6 @@
     <div class="panel">
       <div class="library-link" data-action="goto-settings">
         <span class="library-link-title">Sucheinstellungen</span>
-        <span class="library-link-sub">Filter &amp; Suchregeln</span>
       </div>
     </div>
 
@@ -48,7 +47,7 @@
             <button data-action="cancel-folder">✕</button>
           </div>
         </div>
-        <button id="scanBtnHome">Ordner scannen</button>
+        <button id="scanBtnHome">Scan</button>
       </div>
       <div class="muted" id="scan-info"></div>
     </div>
@@ -58,7 +57,7 @@
     <div class="searchbar">
       <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
       <select id="tagFilter"><option value="">alle Tags</option></select>
-      <button id="scanBtn">Ordner scannen</button>
+      <button id="scanBtn">Scan</button>
     </div>
     <div class="filter-row" id="readFilterRow">
       <button class="pill active" data-read-status="">alle</button>
@@ -73,7 +72,7 @@
   <section id="view-ocr" class="view">
     <div class="panel">
       <div class="panel-row">
-        <span id="ocr-count">0 Dokument(e) brauchen OCR</span>
+        <span id="ocr-count">0 Dokumente brauchen OCR</span>
         <button id="ocrBatchBtn">OCR für alle starten</button>
       </div>
       <div class="muted" id="ocr-info"></div>
@@ -129,7 +128,7 @@
         <option value="year_desc">Jahr (neu zuerst)</option>
         <option value="year_asc">Jahr (alt zuerst)</option>
       </select>
-      <button id="scanBtnLibrary">Ordner scannen</button>
+      <button id="scanBtnLibrary">Scan</button>
     </div>
     <div class="filter-row" id="libraryReadFilterRow">
       <button class="pill active" data-read-status="">alle</button>

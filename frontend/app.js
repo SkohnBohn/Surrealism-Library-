@@ -53,8 +53,12 @@ let tabs = [
 let activeTabId = "home";
 
 function tabButtonHtml(t) {
+  // Icon-only tabs (Home/Suche) get symmetric padding so the icon sits dead
+  // center — the regular asymmetric padding is tuned for a text label plus
+  // an optional close "×" and visibly pushed the bare icon off-center.
+  const iconOnly = t.icon && !t.closable;
   return `
-    <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.title || t.label || "")}">
+    <button class="tab ${iconOnly ? "tab-icon-only" : ""} ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.title || t.label || "")}">
       <span class="tab-label">${t.icon ? `<span class="tab-icon tab-icon-${t.icon}"></span>` : escapeHtml(t.label)}</span>
       ${t.closable ? `<span class="tab-close" data-close-tab="${t.id}">×</span>` : ""}
     </button>
@@ -174,7 +178,7 @@ function ensureStatusPoll(s) {
 // ---------- home ----------
 async function refreshHome() {
   const s = await api("/api/status");
-  document.getElementById("library-link-sub").textContent = `${s.total_documents} Dokument(e)`;
+  document.getElementById("library-link-sub").textContent = `${s.total_documents} Dokumente`;
   document.getElementById("ocr-link-sub").textContent = `${s.needs_ocr} brauchen OCR`;
   const { folders } = await api("/api/folders");
   document.getElementById("folderList").innerHTML = folders
@@ -193,7 +197,7 @@ async function refreshHome() {
 // ---------- OCR tab ----------
 async function runOcrTab() {
   const s = await api("/api/status");
-  document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokument(e) brauchen OCR`;
+  document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokumente brauchen OCR`;
   const ocrInfo = document.getElementById("ocr-info");
   const progressEntries = Object.values(s.ocr_progress || {});
   if (progressEntries.length) {
@@ -204,7 +208,7 @@ async function runOcrTab() {
       </div>
     `).join("");
   } else if (s.ocr_running.length) {
-    ocrInfo.textContent = `OCR läuft gerade für ${s.ocr_running.length} Dokument(e)…`;
+    ocrInfo.textContent = `OCR läuft gerade für ${s.ocr_running.length} Dokumente…`;
   } else {
     ocrInfo.innerHTML = "";
   }
@@ -225,6 +229,7 @@ async function refreshSettings() {
   filenameOnlyToggle.checked = settings.filename_only === "1";
   showAllMatchesToggle.checked = settings.show_all_matches === "1";
   maxMatchesSelect.value = settings.max_matches_per_doc || "30";
+  maxMatchesSelect._comboSync?.();
   maxMatchesRow.hidden = !showAllMatchesToggle.checked;
 }
 
@@ -310,15 +315,125 @@ const libraryTagFilter = document.getElementById("libraryTagFilter");
 const librarySortSelect = document.getElementById("librarySortSelect");
 let libraryReadStatusFilter = "";
 
+let knownTags = []; // [{name, count}], refreshed from /api/tags — also feeds the tag autocomplete
+
 async function refreshTags() {
   const { tags } = await api("/api/tags");
+  knownTags = tags;
   const options = '<option value="">alle Tags</option>' +
     tags.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.count})</option>`).join("");
   for (const sel of [tagFilter, libraryTagFilter]) {
     const current = sel.value;
     sel.innerHTML = options;
     sel.value = current;
+    sel._comboSync?.();
   }
+}
+
+// ---------- custom dropdown (Obsidian quick-switcher style), wraps a native
+// <select> so all existing value/change-event code keeps working unchanged ----------
+function enhanceSelect(selectEl) {
+  const wrap = document.createElement("div");
+  wrap.className = "combo";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "combo-trigger";
+  const popup = document.createElement("div");
+  popup.className = "combo-popup";
+  popup.hidden = true;
+
+  function syncTrigger() {
+    trigger.textContent = selectEl.options[selectEl.selectedIndex]?.text || "";
+  }
+
+  function closePopup() {
+    popup.hidden = true;
+    popup.innerHTML = "";
+    document.removeEventListener("mousedown", onOutsideClick, true);
+    window.removeEventListener("keydown", onPopupKeydown, true);
+  }
+  function onOutsideClick(e) {
+    if (!wrap.contains(e.target)) closePopup();
+  }
+  function selectOption(opt) {
+    selectEl.value = opt.value;
+    syncTrigger();
+    selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+    closePopup();
+  }
+  function highlightDelta(delta) {
+    const items = [...popup.querySelectorAll(".combo-option")];
+    if (!items.length) return;
+    let idx = items.findIndex(i => i.classList.contains("highlight"));
+    items.forEach(i => i.classList.remove("highlight"));
+    idx = (idx + delta + items.length) % items.length;
+    items[idx].classList.add("highlight");
+    items[idx].scrollIntoView({ block: "nearest" });
+  }
+  function onPopupKeydown(e) {
+    if (e.key === "Escape") { closePopup(); return; }
+    if (e.key === "ArrowDown") { e.preventDefault(); highlightDelta(1); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); highlightDelta(-1); return; }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const hi = popup.querySelector(".combo-option.highlight") || popup.querySelector(".combo-option");
+      if (hi) selectOption({ value: hi.dataset.value, text: hi.textContent });
+    }
+  }
+  function renderList(filterText) {
+    popup.querySelector(".combo-list")?.remove();
+    const list = document.createElement("div");
+    list.className = "combo-list";
+    const needle = foldText(filterText || "");
+    let first = true;
+    for (const opt of selectEl.options) {
+      if (needle && !foldText(opt.text).includes(needle)) continue;
+      const item = document.createElement("div");
+      item.className = "combo-option" + (opt.value === selectEl.value ? " selected" : "") + (first ? " highlight" : "");
+      item.dataset.value = opt.value;
+      item.textContent = opt.text;
+      item.addEventListener("mousedown", (e) => { e.preventDefault(); selectOption(opt); });
+      list.appendChild(item);
+      first = false;
+    }
+    if (!list.children.length) {
+      const empty = document.createElement("div");
+      empty.className = "combo-empty";
+      empty.textContent = "Keine Treffer";
+      list.appendChild(empty);
+    }
+    popup.appendChild(list);
+  }
+  function openPopup() {
+    popup.innerHTML = "";
+    const useSearch = selectEl.options.length > 6;
+    if (useSearch) {
+      const search = document.createElement("input");
+      search.type = "text";
+      search.className = "combo-search";
+      search.placeholder = "Suchen…";
+      search.addEventListener("input", () => renderList(search.value));
+      search.addEventListener("keydown", onPopupKeydown);
+      popup.appendChild(search);
+      renderList("");
+      popup.hidden = false;
+      search.focus();
+    } else {
+      renderList("");
+      popup.hidden = false;
+    }
+    document.addEventListener("mousedown", onOutsideClick, true);
+    window.addEventListener("keydown", onPopupKeydown, true);
+  }
+  trigger.addEventListener("click", () => {
+    if (popup.hidden) openPopup(); else closePopup();
+  });
+
+  selectEl.style.display = "none";
+  selectEl.after(wrap);
+  wrap.append(trigger, popup, selectEl);
+  syncTrigger();
+  selectEl._comboSync = syncTrigger;
 }
 
 document.querySelectorAll("#readFilterRow .pill").forEach(pill => {
@@ -364,7 +479,7 @@ function renderResults(containerEl, results) {
       </div>
       <div class="result-meta">
         ${r.matches.length > 1 ? `${r.matches.length} Fundstellen · ` : ""}
-        <span class="rename-link" data-action="start-rename">umbenennen</span>
+        <span class="rename-link" data-action="start-rename">Rename</span>
       </div>
       <div class="rename-box" hidden>
         <input class="rename-input" type="text">
@@ -521,18 +636,66 @@ function wireResultList(containerEl, refreshFn, getQuery) {
         body: JSON.stringify({ name }),
       });
       e.target.value = "";
+      closeTagSuggest();
       refreshFn();
       refreshTags();
+    }
+    if (e.key === "Escape" && e.target.dataset.action === "add-tag") {
+      closeTagSuggest();
     }
     if (e.key === "Enter" && e.target.classList.contains("rename-input")) {
       e.target.closest(".result").querySelector('[data-action="confirm-rename"]').click();
     }
+  });
+
+  // ---- tag autocomplete: purely a visual hint, click fills the input,
+  // Enter still submits whatever was typed (no change to that flow) ----
+  let tagSuggestBox = null;
+  function closeTagSuggest() {
+    tagSuggestBox?.remove();
+    tagSuggestBox = null;
+  }
+  containerEl.addEventListener("input", (e) => {
+    if (e.target.dataset.action !== "add-tag") return;
+    const input = e.target;
+    const value = input.value.trim();
+    closeTagSuggest();
+    if (!value) return;
+    const needle = foldText(value);
+    const matches = knownTags
+      .filter(t => t.name !== value && foldText(t.name).includes(needle))
+      .slice(0, 6);
+    if (!matches.length) return;
+    tagSuggestBox = document.createElement("div");
+    tagSuggestBox.className = "tag-suggest";
+    matches.forEach(t => {
+      const item = document.createElement("div");
+      item.className = "tag-suggest-item";
+      item.textContent = t.name;
+      item.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        input.value = t.name;
+        closeTagSuggest();
+        input.focus();
+      });
+      tagSuggestBox.appendChild(item);
+    });
+    tagSuggestBox.style.left = `${input.offsetLeft}px`;
+    tagSuggestBox.style.top = `${input.offsetTop + input.offsetHeight + 2}px`;
+    input.parentElement.appendChild(tagSuggestBox);
+  });
+  containerEl.addEventListener("focusout", (e) => {
+    if (e.target.dataset.action === "add-tag") setTimeout(closeTagSuggest, 150);
   });
 }
 
 wireResultList(resultsEl, runSearch, () => queryInput.value);
 wireResultList(libraryResultsEl, runLibrary, () => "");
 wireResultList(ocrResultsEl, runOcrTab, () => "");
+
+for (const sel of [tagFilter, libraryTagFilter, librarySortSelect, maxMatchesSelect]) {
+  enhanceSelect(sel);
+}
 
 // ---------- PDF tabs ----------
 // Pages render lazily (only once scrolled near) via IntersectionObserver.

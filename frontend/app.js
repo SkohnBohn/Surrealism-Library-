@@ -41,14 +41,14 @@ function escapeHtml(s) {
 const tabBar = document.getElementById("tabBar");
 const pdfViewsContainer = document.getElementById("pdfViewsContainer");
 let tabs = [
-  { id: "home", label: "Übersicht", closable: false },
-  { id: "search", label: "Suche", closable: false },
+  { id: "home", label: "🏠", title: "Übersicht", closable: false },
+  { id: "search", label: "🔍", title: "Suche", closable: false },
 ];
 let activeTabId = "home";
 
 function renderTabBar() {
   tabBar.innerHTML = tabs.map(t => `
-    <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.label)}">
+    <button class="tab ${t.id === activeTabId ? "active" : ""}" data-tab-id="${t.id}" title="${escapeHtml(t.title || t.label)}">
       <span class="tab-label">${escapeHtml(t.label)}</span>
       ${t.closable ? `<span class="tab-close" data-close-tab="${t.id}">×</span>` : ""}
     </button>
@@ -422,7 +422,10 @@ resultsEl.addEventListener("keydown", async (e) => {
 // Pages render lazily (only once scrolled near) via IntersectionObserver.
 // Rendering every page upfront caused constant layout shifts in a long
 // document, which made text selection unreliable while it was still going.
-const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered: Map<page, wrapper>, observer }
+const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered, observer, zoom, vp1 }
+const BASE_SCALE = 1.4;
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 4;
 
 // Tints only near-white, near-gray pixels (the paper background) towards the
 // app's yellow, leaving saturated/colored pixels (photos, artwork reproductions)
@@ -430,6 +433,7 @@ const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered: Map<page, wra
 const PAGE_TINT = [0xf5, 0xd1, 0x20]; // must match --bg in style.css
 const PAGE_TINT_LOW = 215;
 const PAGE_TINT_SATURATION_MAX = 18;
+let tintEnabled = localStorage.getItem("pdfTintEnabled") !== "false";
 
 function tintPageBackground(ctx, width, height) {
   const imageData = ctx.getImageData(0, 0, width, height);
@@ -446,12 +450,30 @@ function tintPageBackground(ctx, width, height) {
   ctx.putImageData(imageData, 0, 0);
 }
 
-async function renderPdfPage(pdf, pageNum) {
+function toggleTint() {
+  tintEnabled = !tintEnabled;
+  localStorage.setItem("pdfTintEnabled", String(tintEnabled));
+  document.querySelectorAll(".tint-toggle").forEach(el => el.classList.toggle("on", tintEnabled));
+  // Re-render every currently materialized page so the change is visible right away.
+  // Snapshot the keys first: renderSlot() re-inserts into entry.rendered right as
+  // it starts, and mutating a Map while iterating it live would revisit that same
+  // re-inserted key forever.
+  for (const [docId, entry] of openPdfDocs) {
+    const pageNums = Array.from(entry.rendered.keys());
+    for (const pageNum of pageNums) {
+      entry.rendered.delete(pageNum);
+      renderSlot(docId, pageNum);
+    }
+  }
+}
+
+async function renderPdfPage(pdf, pageNum, scale) {
   const page = await pdf.getPage(pageNum);
-  const viewport = page.getViewport({ scale: 1.4 });
+  const viewport = page.getViewport({ scale });
 
   const wrapper = document.createElement("div");
   wrapper.className = "pdf-page";
+  wrapper.dataset.page = pageNum;
   wrapper.style.width = `${viewport.width}px`;
   wrapper.style.height = `${viewport.height}px`;
 
@@ -460,7 +482,7 @@ async function renderPdfPage(pdf, pageNum) {
   canvas.height = viewport.height;
   const ctx = canvas.getContext("2d");
   await page.render({ canvasContext: ctx, viewport }).promise;
-  tintPageBackground(ctx, canvas.width, canvas.height);
+  if (tintEnabled) tintPageBackground(ctx, canvas.width, canvas.height);
   wrapper.appendChild(canvas);
 
   const textLayerDiv = document.createElement("div");
@@ -480,7 +502,7 @@ async function renderSlot(docId, pageNum) {
   const entry = openPdfDocs.get(docId);
   if (!entry || entry.rendered.has(pageNum)) return;
   entry.rendered.set(pageNum, null); // mark in-flight so it isn't rendered twice
-  const wrapper = await renderPdfPage(entry.pdf, pageNum);
+  const wrapper = await renderPdfPage(entry.pdf, pageNum, BASE_SCALE * entry.zoom);
   const slot = entry.slots[pageNum - 1];
   entry.observer.unobserve(slot);
   wrapper.style.width = slot.style.width;
@@ -490,6 +512,54 @@ async function renderSlot(docId, pageNum) {
   entry.rendered.set(pageNum, wrapper);
 }
 
+// Rebuilds the page list at a new zoom level: discards whatever is currently
+// rendered and goes back to lazy placeholders at the new size, since re-rendering
+// every page at once would be slow for long documents. Scroll position is kept
+// proportional (exact for the common case of uniformly sized pages).
+function rebuildPdfPagesAtZoom(docId) {
+  const entry = openPdfDocs.get(docId);
+  if (!entry) return;
+  const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
+  const ratio = entry.vp1 ? (entry.vp1.width * entry.zoom) / (entry.slots[0]?.offsetWidth || 1) : 1;
+  const oldScrollTop = scrollEl.scrollTop;
+
+  entry.observer.disconnect();
+  scrollEl.innerHTML = "";
+  entry.rendered = new Map();
+  entry.slots = [];
+
+  const width = entry.vp1.width * entry.zoom;
+  const height = entry.vp1.height * entry.zoom;
+  const observer = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) renderSlot(docId, parseInt(e.target.dataset.page, 10));
+    }
+  }, { root: scrollEl, rootMargin: "1000px 0px" });
+  entry.observer = observer;
+
+  for (let p = 1; p <= entry.numPages; p++) {
+    const slot = document.createElement("div");
+    slot.className = "pdf-page-slot";
+    slot.dataset.page = p;
+    slot.style.width = `${width}px`;
+    slot.style.height = `${height}px`;
+    scrollEl.appendChild(slot);
+    entry.slots.push(slot);
+    observer.observe(slot);
+  }
+
+  scrollEl.scrollTop = oldScrollTop * (ratio || 1);
+}
+
+function setZoom(docId, newZoom) {
+  const entry = openPdfDocs.get(docId);
+  if (!entry) return;
+  newZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, newZoom));
+  if (Math.abs(newZoom - entry.zoom) < 0.001) return;
+  entry.zoom = newZoom;
+  rebuildPdfPagesAtZoom(docId);
+}
+
 async function openPdfTab(docId, page, filename) {
   const tabId = `pdf-${docId}`;
   if (!tabs.find(t => t.id === tabId)) {
@@ -497,22 +567,27 @@ async function openPdfTab(docId, page, filename) {
     const section = document.createElement("section");
     section.className = "view pdf-view";
     section.id = `view-${tabId}`;
-    section.innerHTML = `<div class="pdf-scroll" id="pdf-scroll-${docId}"><div class="pdf-status">Lade PDF…</div></div>`;
+    section.innerHTML = `
+      <button class="tint-toggle ${tintEnabled ? "on" : ""}" data-action="toggle-tint" title="Seitenfarbe"></button>
+      <div class="pdf-scroll" id="pdf-scroll-${docId}"><div class="pdf-status">Lade PDF…</div></div>
+    `;
     pdfViewsContainer.appendChild(section);
+    section.querySelector(".tint-toggle").addEventListener("click", toggleTint);
   }
   showView(tabId);
 
   let entry = openPdfDocs.get(docId);
   if (!entry) {
-    entry = { rendered: new Map(), slots: [] };
+    entry = { rendered: new Map(), slots: [], zoom: 1 };
     openPdfDocs.set(docId, entry);
     const pdf = await pdfjsLib.getDocument(`/api/documents/${docId}/file`).promise;
     entry.pdf = pdf;
+    entry.numPages = pdf.numPages;
     // Most documents use one page size throughout; using page 1's size for
     // every placeholder means the scroll position is correct immediately,
     // with no jumping as the real pages render in.
     const firstPage = await pdf.getPage(1);
-    const vp = firstPage.getViewport({ scale: 1.4 });
+    entry.vp1 = firstPage.getViewport({ scale: BASE_SCALE });
 
     const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
     scrollEl.innerHTML = "";
@@ -527,12 +602,19 @@ async function openPdfTab(docId, page, filename) {
       const slot = document.createElement("div");
       slot.className = "pdf-page-slot";
       slot.dataset.page = p;
-      slot.style.width = `${vp.width}px`;
-      slot.style.height = `${vp.height}px`;
+      slot.style.width = `${entry.vp1.width}px`;
+      slot.style.height = `${entry.vp1.height}px`;
       scrollEl.appendChild(slot);
       entry.slots.push(slot);
       observer.observe(slot);
     }
+
+    // Pinch-to-zoom on a trackpad fires wheel events with ctrlKey set.
+    scrollEl.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setZoom(docId, entry.zoom * (1 - e.deltaY * 0.01));
+    }, { passive: false });
   }
 
   const target = Math.min(Math.max(page, 1), entry.slots.length);

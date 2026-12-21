@@ -31,6 +31,10 @@ body {
   padding: 20px 0 16px;
   border-bottom: 2px solid var(--border);
   margin-bottom: 20px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg);
 }
 .brand { font-size: 18px; font-weight: 600; color: var(--text); }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -79,16 +83,43 @@ body {
   align-items: center;
   gap: 18px;
   padding: 18px 0;
+  scrollbar-width: none; /* Firefox */
 }
+.pdf-scroll::-webkit-scrollbar { display: none; }
 .pdf-status { color: var(--text-muted); font-size: 14px; padding: 40px; }
 .pdf-page-slot { flex: none; }
 .pdf-page {
   position: relative;
   background: var(--bg);
-  box-shadow: 0 2px 10px rgba(0,0,0,0.25);
   flex: none;
 }
 .pdf-page canvas { display: block; }
+
+.tint-toggle {
+  position: sticky;
+  top: 8px;
+  left: 100%;
+  margin-left: -36px;
+  width: 30px;
+  height: 17px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  cursor: pointer;
+  padding: 2px;
+  z-index: 5;
+}
+.tint-toggle::after {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+.tint-toggle.on { background: var(--text); }
+.tint-toggle.on::after { background: var(--bg); transform: translateX(13px); }
 
 /* pdf.js text layer: invisible text positioned over the canvas, selectable */
 .textLayer {

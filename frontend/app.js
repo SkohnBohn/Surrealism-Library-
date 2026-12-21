@@ -424,6 +424,28 @@ resultsEl.addEventListener("keydown", async (e) => {
 // document, which made text selection unreliable while it was still going.
 const openPdfDocs = new Map(); // docId -> { pdf, slots, rendered: Map<page, wrapper>, observer }
 
+// Tints only near-white, near-gray pixels (the paper background) towards the
+// app's yellow, leaving saturated/colored pixels (photos, artwork reproductions)
+// untouched, and fading the effect out for darker grays so text stays crisp.
+const PAGE_TINT = [0xf5, 0xd1, 0x20]; // must match --bg in style.css
+const PAGE_TINT_LOW = 215;
+const PAGE_TINT_SATURATION_MAX = 18;
+
+function tintPageBackground(ctx, width, height) {
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const d = imageData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+    if (maxC - minC > PAGE_TINT_SATURATION_MAX || maxC < PAGE_TINT_LOW) continue;
+    const t = (maxC - PAGE_TINT_LOW) / (255 - PAGE_TINT_LOW);
+    d[i] = r + (PAGE_TINT[0] - r) * t;
+    d[i + 1] = g + (PAGE_TINT[1] - g) * t;
+    d[i + 2] = b + (PAGE_TINT[2] - b) * t;
+  }
+  ctx.putImageData(imageData, 0, 0);
+}
+
 async function renderPdfPage(pdf, pageNum) {
   const page = await pdf.getPage(pageNum);
   const viewport = page.getViewport({ scale: 1.4 });
@@ -438,6 +460,7 @@ async function renderPdfPage(pdf, pageNum) {
   canvas.height = viewport.height;
   const ctx = canvas.getContext("2d");
   await page.render({ canvasContext: ctx, viewport }).promise;
+  tintPageBackground(ctx, canvas.width, canvas.height);
   wrapper.appendChild(canvas);
 
   const textLayerDiv = document.createElement("div");

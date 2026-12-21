@@ -28,14 +28,11 @@ body {
 .topnav {
   flex: none;
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 16px 24px;
   border-bottom: 2px solid var(--border);
 }
-.brand { font-size: 18px; font-weight: 600; color: var(--text); }
-.nav-right { display: flex; align-items: center; gap: 8px; }
 .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .tab {
   display: inline-flex;
@@ -97,16 +94,48 @@ body {
   padding: 18px 0;
 }
 .pdf-status { color: var(--text-muted); font-size: 14px; padding: 40px; }
-.pdf-page-slot { flex: none; }
+.pdf-page-slot { flex: none; position: relative; }
 .pdf-page {
   position: relative;
   background: var(--bg);
   flex: none;
 }
 .pdf-page canvas { display: block; }
+/* Tiny end-of-page marker so consecutive pages read as separate sheets. */
+.pdf-page::after, .pdf-page-slot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  width: 32px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(0, 0, 0, 0.18);
+}
 
+.pdf-loading-badge {
+  position: fixed;
+  top: 106px;
+  right: 20px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 11px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  z-index: 14;
+  pointer-events: none;
+}
+.pdf-loading-badge[hidden] { display: none; }
+
+/* Floating page-color toggle: deliberately NOT part of the tab bar — it acts
+   on the currently open PDF, not on tab navigation, so it floats over the
+   content instead of sitting in the tab row. */
 .tint-toggle[hidden] { display: none; }
 .tint-toggle {
+  position: fixed;
+  top: 66px;
+  right: 20px;
   width: 28px;
   height: 28px;
   border-radius: 6px;
@@ -116,18 +145,19 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: none;
+  z-index: 15;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.15);
 }
-.tint-toggle::after {
-  content: "";
+.tint-toggle-dot {
   display: block;
   width: 12px;
   height: 12px;
   border-radius: 50%;
   background: var(--text-muted);
+  flex: none;
 }
 .tint-toggle.on { background: var(--text); border-color: var(--text-dark2); }
-.tint-toggle.on::after { background: var(--bg); }
+.tint-toggle.on .tint-toggle-dot { background: var(--bg); }
 
 /* pdf.js text layer: invisible text positioned over the canvas, selectable */
 .textLayer {
@@ -158,6 +188,45 @@ body {
 .library-link-title { font-size: 16px; font-weight: 600; color: var(--text); }
 .library-link-sub { font-size: 13px; color: var(--text-muted); }
 .library-link:hover .library-link-title { text-decoration: underline; }
+.ocr-batch-home-btn { margin-top: 10px; font-size: 12px; padding: 6px 10px; }
+
+/* in-PDF find bar (Cmd+F), modeled on a minimal floating find-in-document bar.
+   The wrap is a zero-height sticky anchor so the bar floats at the top of the
+   scroll viewport without pushing the pages down or scrolling away with them. */
+.pdf-find-wrap { position: sticky; top: 0; height: 0; z-index: 6; }
+.pdf-find-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 300px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  z-index: 6;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.18);
+}
+.pdf-find-bar[hidden] { display: none; }
+.pdf-find-bar input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  padding: 4px 2px;
+  color: var(--text);
+  min-width: 0;
+}
+.pdf-find-bar input:focus { outline: none; }
+.pdf-find-count { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+.pdf-find-bar button {
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1;
+}
+.find-match { background: var(--highlight); border-radius: 2px; }
 
 .panel {
   background: var(--panel);

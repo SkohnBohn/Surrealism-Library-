@@ -40,9 +40,9 @@ function escapeHtml(s) {
 const tabBar = document.getElementById("tabBar");
 const pdfViewsContainer = document.getElementById("pdfViewsContainer");
 const ocrResultsEl = document.getElementById("ocrResults");
-// Home and Suche are fixed and always stay rightmost; every other tab
+// Home and Suche are fixed and always stay leftmost; every other tab
 // (Bibliothek, OCR, Sucheinstellungen, PDF tabs) is opened on demand and
-// inserted just to their left, closable like a browser tab.
+// appended to the right, closable like a browser tab.
 let tabs = [
   { id: "home", icon: "home", title: "Übersicht", closable: false },
   { id: "search", icon: "search", title: "Suche", closable: false },
@@ -72,11 +72,11 @@ function showView(id) {
 }
 
 // Opens (or focuses, if already open) a tab backed by one of the static view
-// sections in index.html (Bibliothek/OCR/Sucheinstellungen) — inserted just
-// before the fixed Home/Suche tabs so those two always stay rightmost.
+// sections in index.html (Bibliothek/OCR/Sucheinstellungen) — appended to the
+// right of the fixed Home/Suche tabs, like a newly opened browser tab.
 function openStaticTab(id, label) {
   if (!tabs.find(t => t.id === id)) {
-    tabs.splice(tabs.findIndex(t => t.id === "home"), 0, { id, label, closable: true });
+    tabs.push({ id, label, closable: true });
   }
   showView(id);
 }
@@ -120,6 +120,19 @@ window.addEventListener("keydown", (e) => {
   const delta = e.shiftKey ? -1 : 1;
   const nextIdx = (idx + delta + tabs.length) % tabs.length;
   showView(tabs[nextIdx].id);
+});
+
+// In-PDF find (Cmd/Ctrl+F) — only acts while a PDF tab is active.
+window.addEventListener("keydown", (e) => {
+  if (!activeTabId.startsWith("pdf-")) return;
+  const docId = activeTabId.slice(4);
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    toggleFindBar(docId, true);
+  } else if (e.key === "Escape") {
+    const bar = document.getElementById(`pdf-find-${docId}`);
+    if (bar && !bar.hidden) toggleFindBar(docId, false);
+  }
 });
 
 document.body.addEventListener("click", (e) => {
@@ -237,10 +250,13 @@ maxMatchesSelect.addEventListener("change", async () => {
   refreshHome();
 }));
 
-document.getElementById("ocrBatchBtn").addEventListener("click", async () => {
+async function startOcrBatch() {
   await api("/api/ocr/batch", { method: "POST" });
-  runOcrTab();
-});
+  refreshHome();
+  if (activeTabId === "ocr") runOcrTab();
+}
+document.getElementById("ocrBatchBtn").addEventListener("click", startOcrBatch);
+document.getElementById("ocrBatchBtnHome").addEventListener("click", startOcrBatch);
 
 const addFolderBtn = document.getElementById("addFolderBtn");
 const addFolderBox = document.getElementById("addFolderBox");
@@ -605,10 +621,130 @@ async function renderSlot(docId, pageNum) {
   entry.rendered.set(pageNum, wrapper);
 }
 
+// ---------- in-PDF find (Cmd+F) ----------
+function foldText(s) {
+  return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function toggleFindBar(docId, show) {
+  const bar = document.getElementById(`pdf-find-${docId}`);
+  const input = document.getElementById(`pdf-find-input-${docId}`);
+  if (!bar) return;
+  bar.hidden = !show;
+  if (show) {
+    input.focus();
+    input.select();
+  } else {
+    clearFindHighlights(docId);
+  }
+}
+
+function clearFindHighlights(docId) {
+  const entry = openPdfDocs.get(docId);
+  entry?.pagesEl?.querySelectorAll(".find-match").forEach(el => el.classList.remove("find-match"));
+}
+
+// Finds text across the whole document, not just rendered pages, by reading
+// each page's text content directly from pdf.js (independent of the canvas
+// rendering) the first time it's needed, then folds case/accents away the
+// same way the main search does. Navigation is per page, not per occurrence —
+// simpler than tracking exact offsets across pdf.js's text runs, and still
+// takes you straight to every page that contains a hit.
+async function ensureFindIndex(docId) {
+  const entry = openPdfDocs.get(docId);
+  if (entry.pageTexts) return;
+  const countEl = document.getElementById(`pdf-find-count-${docId}`);
+  countEl.textContent = "indexiere…";
+  const texts = await Promise.all(
+    Array.from({ length: entry.numPages }, (_, i) =>
+      entry.pdf.getPage(i + 1).then(p => p.getTextContent()).then(tc => tc.items.map(it => it.str).join(" ")))
+  );
+  entry.pageTexts = texts.map((text, i) => ({ page: i + 1, folded: foldText(text) }));
+}
+
+async function runFind(docId) {
+  const entry = openPdfDocs.get(docId);
+  const input = document.getElementById(`pdf-find-input-${docId}`);
+  const countEl = document.getElementById(`pdf-find-count-${docId}`);
+  const needle = foldText(input.value.trim());
+  clearFindHighlights(docId);
+  entry.findMatches = [];
+  entry.findIndex = -1;
+  if (!needle) {
+    countEl.textContent = "";
+    return;
+  }
+  await ensureFindIndex(docId);
+  entry.findMatches = entry.pageTexts.filter(pt => pt.folded.includes(needle)).map(pt => pt.page);
+  if (!entry.findMatches.length) {
+    countEl.textContent = "0 Treffer";
+    return;
+  }
+  entry.findIndex = 0;
+  countEl.textContent = `${entry.findIndex + 1} / ${entry.findMatches.length} Seiten`;
+  await gotoFindMatch(docId);
+}
+
+async function gotoFindMatch(docId) {
+  const entry = openPdfDocs.get(docId);
+  const page = entry.findMatches[entry.findIndex];
+  if (!page) return;
+  clearFindHighlights(docId);
+  await renderSlot(docId, page);
+  entry.slots[page - 1].scrollIntoView({ block: "center" });
+  const needle = foldText(document.getElementById(`pdf-find-input-${docId}`).value.trim());
+  entry.slots[page - 1].querySelectorAll(".textLayer span").forEach(span => {
+    if (foldText(span.textContent).includes(needle)) span.classList.add("find-match");
+  });
+}
+
+async function stepFind(docId, dir) {
+  const entry = openPdfDocs.get(docId);
+  if (!entry?.findMatches?.length) return;
+  entry.findIndex = (entry.findIndex + dir + entry.findMatches.length) % entry.findMatches.length;
+  document.getElementById(`pdf-find-count-${docId}`).textContent =
+    `${entry.findIndex + 1} / ${entry.findMatches.length} Seiten`;
+  await gotoFindMatch(docId);
+}
+
+function initPdfFind(docId) {
+  const bar = document.getElementById(`pdf-find-${docId}`);
+  const input = document.getElementById(`pdf-find-input-${docId}`);
+  let debounce = null;
+  input.addEventListener("input", () => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => runFind(docId), 200);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      stepFind(docId, e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") {
+      toggleFindBar(docId, false);
+    }
+  });
+  bar.addEventListener("click", (e) => {
+    const action = e.target.closest("[data-action]")?.dataset.action;
+    if (action === "find-next") stepFind(docId, 1);
+    else if (action === "find-prev") stepFind(docId, -1);
+    else if (action === "find-close") toggleFindBar(docId, false);
+  });
+}
+
+function showPdfLoading(docId) {
+  document.getElementById(`pdf-loading-${docId}`)?.removeAttribute("hidden");
+}
+function hidePdfLoading(docId) {
+  document.getElementById(`pdf-loading-${docId}`)?.setAttribute("hidden", "");
+}
+
 // Rebuilds the page list at a new zoom level: discards whatever is currently
 // rendered and goes back to lazy placeholders at the new size, since re-rendering
 // every page at once would be slow for long documents. Scroll position is kept
-// proportional (exact for the common case of uniformly sized pages).
+// proportional (exact for the common case of uniformly sized pages). The page(s)
+// now on screen are rendered right away (not left to the IntersectionObserver's
+// own, slightly delayed callback) with a small loading badge up until they're
+// ready, so zooming never shows an empty gap for a moment.
 function rebuildPdfPagesAtZoom(docId) {
   const entry = openPdfDocs.get(docId);
   if (!entry) return;
@@ -641,7 +777,13 @@ function rebuildPdfPagesAtZoom(docId) {
     observer.observe(slot);
   }
 
-  scrollEl.scrollTop = oldScrollTop * (ratio || 1);
+  const newScrollTop = oldScrollTop * (ratio || 1);
+  scrollEl.scrollTop = newScrollTop;
+
+  showPdfLoading(docId);
+  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(newScrollTop / height) + 1));
+  const toForce = [visiblePage - 1, visiblePage, visiblePage + 1].filter(p => p >= 1 && p <= entry.numPages);
+  Promise.all(toForce.map(p => renderSlot(docId, p))).then(() => hidePdfLoading(docId));
 }
 
 function setZoom(docId, newZoom) {
@@ -686,12 +828,20 @@ function wheelZoomHandler(docId) {
 async function openPdfTab(docId, page, filename) {
   const tabId = `pdf-${docId}`;
   if (!tabs.find(t => t.id === tabId)) {
-    tabs.splice(tabs.findIndex(t => t.id === "home"), 0, { id: tabId, label: filenameStem(filename), closable: true, docId });
+    tabs.push({ id: tabId, label: filenameStem(filename), closable: true, docId });
     const section = document.createElement("section");
     section.className = "view pdf-view";
     section.id = `view-${tabId}`;
     section.innerHTML = `
       <div class="pdf-scroll" id="pdf-scroll-${docId}">
+        <div class="pdf-find-wrap"><div class="pdf-find-bar" id="pdf-find-${docId}" hidden>
+          <input type="text" id="pdf-find-input-${docId}" placeholder="Suchen…">
+          <span class="pdf-find-count" id="pdf-find-count-${docId}"></span>
+          <button data-action="find-prev" title="Vorheriger Treffer (⇧⏎)">↑</button>
+          <button data-action="find-next" title="Nächster Treffer (⏎)">↓</button>
+          <button data-action="find-close" title="Schließen (Esc)">✕</button>
+        </div></div>
+        <div class="pdf-loading-badge" id="pdf-loading-${docId}" hidden>lädt…</div>
         <div class="pdf-pages" id="pdf-pages-${docId}"><div class="pdf-status">Lade PDF…</div></div>
       </div>
     `;
@@ -701,6 +851,7 @@ async function openPdfTab(docId, page, filename) {
 
   let entry = openPdfDocs.get(docId);
   if (!entry) {
+    showPdfLoading(docId);
     entry = { rendered: new Map(), slots: [], zoom: 1, liveZoom: 1 };
     openPdfDocs.set(docId, entry);
     const pdf = await pdfjsLib.getDocument(`/api/documents/${docId}/file`).promise;
@@ -735,6 +886,13 @@ async function openPdfTab(docId, page, filename) {
     }
 
     scrollEl.addEventListener("wheel", wheelZoomHandler(docId), { passive: false });
+    initPdfFind(docId);
+
+    const target = Math.min(Math.max(page, 1), entry.slots.length);
+    await renderSlot(docId, target);
+    entry.slots[target - 1].scrollIntoView({ block: "start" });
+    hidePdfLoading(docId);
+    return;
   }
 
   const target = Math.min(Math.max(page, 1), entry.slots.length);

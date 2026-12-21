@@ -17,7 +17,7 @@ let debounceTimer = null;
 let statusPollTimer = null;
 let readStatusFilter = "";
 
-const READ_LABELS = { unread: "ungelesen", partial: "teils gelesen", read: "gelesen" };
+const READ_LABELS = { unread: "Unread", partial: "Partial", read: "Read" };
 const READ_ORDER = ["unread", "partial", "read"];
 
 async function api(path, options) {
@@ -28,6 +28,14 @@ async function api(path, options) {
 
 function filenameStem(filename) {
   return filename.replace(/\.pdf$/i, "");
+}
+
+// Shortens "Autor (Jahr) Titel" to just "Autor (Jahr)" for compact tab labels;
+// falls back to the full stem (CSS still ellipsizes) for anything that
+// doesn't follow that convention.
+function shortTabLabel(stem) {
+  const m = stem.match(/^(.*?\(\d{4}[^)]*\))/);
+  return m ? m[1] : stem;
 }
 
 function escapeHtml(s) {
@@ -47,8 +55,8 @@ const tabBarDynamic = document.getElementById("tabBarDynamic");
 const pdfViewsContainer = document.getElementById("pdfViewsContainer");
 const ocrResultsEl = document.getElementById("ocrResults");
 let tabs = [
-  { id: "home", icon: "home", title: "Übersicht", closable: false },
-  { id: "search", icon: "search", title: "Suche", closable: false },
+  { id: "home", icon: "home", title: "Home", closable: false },
+  { id: "search", icon: "search", title: "Search", closable: false },
 ];
 let activeTabId = "home";
 
@@ -151,11 +159,11 @@ window.addEventListener("keydown", (e) => {
 
 document.body.addEventListener("click", (e) => {
   if (e.target.closest('[data-action="goto-library"]')) {
-    openStaticTab("library", "Bibliothek");
+    openStaticTab("library", "Library");
   } else if (e.target.closest('[data-action="goto-ocr"]')) {
     openStaticTab("ocr", "OCR");
   } else if (e.target.closest('[data-action="goto-settings"]')) {
-    openStaticTab("settings", "Sucheinstellungen");
+    openStaticTab("settings", "Settings");
   }
 });
 
@@ -178,16 +186,16 @@ function ensureStatusPoll(s) {
 // ---------- home ----------
 async function refreshHome() {
   const s = await api("/api/status");
-  document.getElementById("library-link-sub").textContent = `${s.total_documents} Dokumente`;
-  document.getElementById("ocr-link-sub").textContent = `${s.needs_ocr} brauchen OCR`;
+  document.getElementById("library-link-sub").textContent = `${s.total_documents} documents`;
+  document.getElementById("ocr-link-sub").textContent = `${s.needs_ocr} need OCR`;
   const { folders } = await api("/api/folders");
   document.getElementById("folderList").innerHTML = folders
     .map(f => `<div class="folder-row"><code>${escapeHtml(f)}</code></div>`).join("");
   const info = document.getElementById("scan-info");
   if (s.scanning) {
-    info.textContent = "scanne…";
+    info.textContent = "scanning…";
   } else if (s.last_scan) {
-    info.textContent = `letzter Scan: +${s.last_scan.added} neu, ${s.last_scan.updated} aktualisiert, ${s.last_scan.renamed || 0} umbenannt, ${s.last_scan.removed} entfernt, ${s.last_scan.errors} Fehler`;
+    info.textContent = `last scan: +${s.last_scan.added} new, ${s.last_scan.updated} updated, ${s.last_scan.renamed || 0} renamed, ${s.last_scan.removed} removed, ${s.last_scan.errors} errors`;
   } else {
     info.textContent = "";
   }
@@ -197,18 +205,18 @@ async function refreshHome() {
 // ---------- OCR tab ----------
 async function runOcrTab() {
   const s = await api("/api/status");
-  document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokumente brauchen OCR`;
+  document.getElementById("ocr-count").textContent = `${s.needs_ocr} documents need OCR`;
   const ocrInfo = document.getElementById("ocr-info");
   const progressEntries = Object.values(s.ocr_progress || {});
   if (progressEntries.length) {
     ocrInfo.innerHTML = progressEntries.map(p => `
       <div class="ocr-progress-row">
-        <span class="ocr-progress-label">${escapeHtml(p.filename || "")} — ${escapeHtml(p.desc || "läuft")}${p.percent != null ? ` ${p.percent}%` : ""}</span>
+        <span class="ocr-progress-label">${escapeHtml(p.filename || "")} — ${escapeHtml(p.desc || "running")}${p.percent != null ? ` ${p.percent}%` : ""}</span>
         <div class="ocr-progress-bar"><div class="ocr-progress-fill" style="width:${p.percent != null ? p.percent : 0}%"></div></div>
       </div>
     `).join("");
   } else if (s.ocr_running.length) {
-    ocrInfo.textContent = `OCR läuft gerade für ${s.ocr_running.length} Dokumente…`;
+    ocrInfo.textContent = `Running OCR for ${s.ocr_running.length} documents…`;
   } else {
     ocrInfo.innerHTML = "";
   }
@@ -320,7 +328,7 @@ let knownTags = []; // [{name, count}], refreshed from /api/tags — also feeds 
 async function refreshTags() {
   const { tags } = await api("/api/tags");
   knownTags = tags;
-  const options = '<option value="">alle Tags</option>' +
+  const options = '<option value="">Tags</option>' +
     tags.map(t => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)} (${t.count})</option>`).join("");
   for (const sel of [tagFilter, libraryTagFilter]) {
     const current = sel.value;
@@ -399,7 +407,7 @@ function enhanceSelect(selectEl) {
     if (!list.children.length) {
       const empty = document.createElement("div");
       empty.className = "combo-empty";
-      empty.textContent = "Keine Treffer";
+      empty.textContent = "No matches";
       list.appendChild(empty);
     }
     popup.appendChild(list);
@@ -411,7 +419,11 @@ function enhanceSelect(selectEl) {
       const search = document.createElement("input");
       search.type = "text";
       search.className = "combo-search";
-      search.placeholder = "Suchen…";
+      search.placeholder = "Search…";
+      search.autocomplete = "off";
+      search.autocapitalize = "off";
+      search.setAttribute("autocorrect", "off");
+      search.spellcheck = false;
       search.addEventListener("input", () => renderList(search.value));
       search.addEventListener("keydown", onPopupKeydown);
       popup.appendChild(search);
@@ -436,23 +448,24 @@ function enhanceSelect(selectEl) {
   selectEl._comboSync = syncTrigger;
 }
 
-document.querySelectorAll("#readFilterRow .pill").forEach(pill => {
-  pill.addEventListener("click", () => {
-    readStatusFilter = pill.dataset.readStatus;
-    document.querySelectorAll("#readFilterRow .pill").forEach(p => p.classList.remove("active"));
-    pill.classList.add("active");
-    runSearch();
-  });
-});
+// The read-status filter is one button that cycles through states on
+// repeated clicks (All -> Unread -> Partial -> Read -> All), the same
+// mechanic as the per-document read-badge, instead of four separate pills.
+const FILTER_ORDER = ["", "unread", "partial", "read"];
+const FILTER_LABELS = { "": "All", unread: "Unread", partial: "Partial", read: "Read" };
 
-document.querySelectorAll("#libraryReadFilterRow .pill").forEach(pill => {
-  pill.addEventListener("click", () => {
-    libraryReadStatusFilter = pill.dataset.readStatus;
-    document.querySelectorAll("#libraryReadFilterRow .pill").forEach(p => p.classList.remove("active"));
-    pill.classList.add("active");
-    runLibrary();
+function wireReadFilterCycle(btnEl, onChange) {
+  let current = "";
+  btnEl.addEventListener("click", () => {
+    current = FILTER_ORDER[(FILTER_ORDER.indexOf(current) + 1) % FILTER_ORDER.length];
+    btnEl.textContent = FILTER_LABELS[current];
+    btnEl.classList.toggle("active", current !== "");
+    onChange(current);
   });
-});
+}
+
+wireReadFilterCycle(document.getElementById("readFilterBtn"), (v) => { readStatusFilter = v; runSearch(); });
+wireReadFilterCycle(document.getElementById("libraryReadFilterBtn"), (v) => { libraryReadStatusFilter = v; runLibrary(); });
 
 function nextReadStatus(current) {
   const i = READ_ORDER.indexOf(current);
@@ -461,7 +474,7 @@ function nextReadStatus(current) {
 
 function renderResults(containerEl, results) {
   if (!results.length) {
-    containerEl.innerHTML = '<div class="empty">Keine Treffer.</div>';
+    containerEl.innerHTML = '<div class="empty">No matches.</div>';
     return;
   }
   containerEl.innerHTML = results.map(r => {
@@ -473,33 +486,33 @@ function renderResults(containerEl, results) {
         <div>
           ${collapsible ? `<span class="result-collapse" data-action="toggle-collapse">${collapsed ? "▸" : "▾"}</span>` : ""}
           <span class="result-title filename-text" data-action="open">${escapeHtml(filenameStem(r.filename))}</span>
-          <span class="match-open" data-action="open-at-page" data-page="1" data-filename="${escapeHtml(r.filename)}" title="PDF im Tab öffnen">○</span>
+          <span class="match-open" data-action="open-at-page" data-page="1" data-filename="${escapeHtml(r.filename)}" title="Open in tab">○</span>
         </div>
-        <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Klicken zum Ändern">${READ_LABELS[r.read_status]}</span>
+        <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Click to change">${READ_LABELS[r.read_status]}</span>
       </div>
       <div class="result-meta">
-        ${r.matches.length > 1 ? `${r.matches.length} Fundstellen · ` : ""}
+        ${r.matches.length > 1 ? `${r.matches.length} matches · ` : ""}
         <span class="rename-link" data-action="start-rename">Rename</span>
       </div>
       <div class="rename-box" hidden>
-        <input class="rename-input" type="text">
+        <input class="rename-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
         <button data-action="confirm-rename">✓</button>
         <button data-action="cancel-rename">✕</button>
       </div>
       ${r.matches.length ? `<div class="match-list" ${collapsed ? "hidden" : ""}>
         ${r.matches.map(m => `
           <div class="match-row">
-            <span class="match-page" data-action="expand-snippet" data-page="${m.page}" data-expanded="0" title="Klicken für mehr Kontext">Seite ${m.page}</span>
-            <span class="match-open" data-action="open-at-page" data-page="${m.page}" data-filename="${escapeHtml(r.filename)}" title="PDF auf Seite ${m.page} öffnen">○</span>
+            <span class="match-page" data-action="expand-snippet" data-page="${m.page}" data-expanded="0" title="Click for more context">Page ${m.page}</span>
+            <span class="match-open" data-action="open-at-page" data-page="${m.page}" data-filename="${escapeHtml(r.filename)}" title="Open at page ${m.page}">○</span>
             <div class="match-snippet">${m.snippet}</div>
           </div>
         `).join("")}
       </div>` : ""}
       <div class="tags">
         ${r.tags.map(t => `<span class="tag">${escapeHtml(t)}<span class="tag-remove" data-action="remove-tag" data-tag="${escapeHtml(t)}">×</span></span>`).join("")}
-        <input class="add-tag-input" placeholder="+ tag" title="Tag fürs ganze Dokument, nicht für diese Textstelle" data-action="add-tag">
+        <input class="add-tag-input" placeholder="+ tag" title="Tag for the whole document, not this snippet" data-action="add-tag" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
         <span class="ocr-badge ocr-${r.ocr_status}" data-action="ocr">
-          ${r.ocr_status === "needed" ? "OCR starten" : r.ocr_status === "running" ? "OCR läuft…" : r.ocr_status === "failed" ? "OCR fehlgeschlagen – erneut" : ""}
+          ${r.ocr_status === "needed" ? "Run OCR" : r.ocr_status === "running" ? "Running OCR…" : r.ocr_status === "failed" ? "OCR failed – retry" : ""}
         </span>
       </div>
     </div>
@@ -576,13 +589,13 @@ function wireResultList(containerEl, refreshFn, getQuery) {
     } else if (action === "ocr") {
       if (!actionEl.textContent.trim()) return;
       actionEl.className = "ocr-badge ocr-running";
-      actionEl.textContent = "OCR läuft…";
+      actionEl.textContent = "Running OCR…";
       try {
         await api(`/api/documents/${id}/ocr`, { method: "POST" });
         ensureStatusPoll(await api("/api/status"));
       } catch (err) {
         actionEl.className = "ocr-badge ocr-failed";
-        actionEl.textContent = "OCR fehlgeschlagen – erneut";
+        actionEl.textContent = "OCR failed – retry";
       }
     } else if (action === "expand-snippet") {
       const snippetEl = actionEl.closest(".match-row").querySelector(".match-snippet");
@@ -889,7 +902,7 @@ async function ensureFindIndex(docId) {
   const entry = openPdfDocs.get(docId);
   if (entry.pageTexts) return;
   const countEl = document.getElementById(`pdf-find-count-${docId}`);
-  countEl.textContent = "indexiere…";
+  countEl.textContent = "indexing…";
   const texts = await Promise.all(
     Array.from({ length: entry.numPages }, (_, i) =>
       entry.pdf.getPage(i + 1).then(p => p.getTextContent()).then(tc => tc.items.map(it => it.str).join(" ")))
@@ -916,7 +929,7 @@ async function runFind(docId) {
     return;
   }
   entry.findIndex = 0;
-  countEl.textContent = `${entry.findIndex + 1} / ${entry.findMatches.length} Seiten`;
+  countEl.textContent = `${entry.findIndex + 1} / ${entry.findMatches.length}`;
   await gotoFindMatch(docId);
 }
 
@@ -937,7 +950,7 @@ async function stepFind(docId, dir) {
   if (!entry?.findMatches?.length) return;
   entry.findIndex = (entry.findIndex + dir + entry.findMatches.length) % entry.findMatches.length;
   document.getElementById(`pdf-find-count-${docId}`).textContent =
-    `${entry.findIndex + 1} / ${entry.findMatches.length} Seiten`;
+    `${entry.findIndex + 1} / ${entry.findMatches.length}`;
   await gotoFindMatch(docId);
 }
 
@@ -1083,20 +1096,20 @@ function wheelZoomHandler(docId) {
 async function openPdfTab(docId, page, filename) {
   const tabId = `pdf-${docId}`;
   if (!tabs.find(t => t.id === tabId)) {
-    tabs.push({ id: tabId, label: filenameStem(filename), closable: true, docId });
+    tabs.push({ id: tabId, label: shortTabLabel(filenameStem(filename)), title: filenameStem(filename), closable: true, docId });
     const section = document.createElement("section");
     section.className = "view pdf-view";
     section.id = `view-${tabId}`;
     section.innerHTML = `
       <div class="pdf-scroll" id="pdf-scroll-${docId}">
         <div class="pdf-find-bar" id="pdf-find-${docId}" hidden>
-          <input type="text" id="pdf-find-input-${docId}" placeholder="Suchen…">
+          <input type="text" id="pdf-find-input-${docId}" placeholder="Search…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
           <span class="pdf-find-count" id="pdf-find-count-${docId}"></span>
-          <button data-action="find-prev" title="Vorheriger Treffer (⇧⏎)">↑</button>
-          <button data-action="find-next" title="Nächster Treffer (⏎)">↓</button>
-          <button data-action="find-close" title="Schließen (Esc)">✕</button>
+          <button data-action="find-prev" title="Previous match (⇧⏎)">↑</button>
+          <button data-action="find-next" title="Next match (⏎)">↓</button>
+          <button data-action="find-close" title="Close (Esc)">✕</button>
         </div>
-        <div class="pdf-loading-badge" id="pdf-loading-${docId}" hidden>lädt…</div>
+        <div class="pdf-loading-badge" id="pdf-loading-${docId}" hidden>loading…</div>
         <div class="pdf-pages" id="pdf-pages-${docId}"><div class="pdf-status">Lade PDF…</div></div>
       </div>
     `;

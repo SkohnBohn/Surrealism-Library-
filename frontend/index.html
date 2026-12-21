@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>Surrealismus-Bibliothek</title>
@@ -10,14 +10,14 @@
     <div class="tabs tabs-fixed" id="tabBarFixed"></div>
     <div class="tabs tabs-dynamic" id="tabBarDynamic"></div>
   </nav>
-  <button id="tintToggle" class="tint-toggle" title="Seitenfarbe" hidden><span class="tint-toggle-dot"></span></button>
+  <button id="tintToggle" class="tint-toggle" title="Page tint" hidden><span class="tint-toggle-dot"></span></button>
 
   <div id="viewport">
   <section id="view-home" class="view">
     <div class="panel">
       <div class="library-link" data-action="goto-library">
-        <span class="library-link-title">Bibliothek</span>
-        <span class="library-link-sub" id="library-link-sub">– Dokumente</span>
+        <span class="library-link-title">Library</span>
+        <span class="library-link-sub" id="library-link-sub">– documents</span>
       </div>
     </div>
 
@@ -26,23 +26,23 @@
         <span class="library-link-title">OCR</span>
         <span class="library-link-sub" id="ocr-link-sub">–</span>
       </div>
-      <button id="ocrBatchBtnHome" class="ocr-batch-home-btn">OCR für alle starten</button>
+      <button id="ocrBatchBtnHome" class="ocr-batch-home-btn">Run OCR</button>
     </div>
 
     <div class="panel">
       <div class="library-link" data-action="goto-settings">
-        <span class="library-link-title">Sucheinstellungen</span>
+        <span class="library-link-title">Settings</span>
       </div>
     </div>
 
     <div class="panel">
-      <h2>Ordner</h2>
+      <h2>Folders</h2>
       <div id="folderList" class="folder-list"></div>
       <div class="panel-row">
         <div class="add-folder">
-          <button id="addFolderBtn" class="plus-btn" title="Weiteren Ordner hinzufügen" type="button">+</button>
+          <button id="addFolderBtn" class="plus-btn" title="Add folder" type="button">+</button>
           <div id="addFolderBox" class="add-folder-box" hidden>
-            <input type="text" id="newFolderInput" placeholder="/Pfad/zum/Ordner">
+            <input type="text" id="newFolderInput" placeholder="/path/to/folder" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
             <button data-action="confirm-folder">✓</button>
             <button data-action="cancel-folder">✕</button>
           </div>
@@ -55,15 +55,10 @@
 
   <section id="view-search" class="view">
     <div class="searchbar">
-      <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
-      <select id="tagFilter"><option value="">alle Tags</option></select>
+      <input id="query" type="text" placeholder="Search…" autofocus autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+      <select id="tagFilter"><option value="">Tags</option></select>
+      <button class="pill" id="readFilterBtn" data-read-status="">All</button>
       <button id="scanBtn">Scan</button>
-    </div>
-    <div class="filter-row" id="readFilterRow">
-      <button class="pill active" data-read-status="">alle</button>
-      <button class="pill" data-read-status="unread">ungelesen</button>
-      <button class="pill" data-read-status="partial">teils gelesen</button>
-      <button class="pill" data-read-status="read">gelesen</button>
     </div>
 
     <main id="results"></main>
@@ -72,8 +67,8 @@
   <section id="view-ocr" class="view">
     <div class="panel">
       <div class="panel-row">
-        <span id="ocr-count">0 Dokumente brauchen OCR</span>
-        <button id="ocrBatchBtn">OCR für alle starten</button>
+        <span id="ocr-count">0 documents need OCR</span>
+        <button id="ocrBatchBtn">Run OCR</button>
       </div>
       <div class="muted" id="ocr-info"></div>
     </div>
@@ -82,38 +77,38 @@
 
   <section id="view-settings" class="view">
     <div class="panel">
-      <h2>Sucheinstellungen
+      <h2>Settings
         <span class="info-icon" tabindex="0">ⓘ
-          <span class="tooltip">Groß-/Kleinschreibung und Akzente (é, è, ä …) werden immer
-            automatisch ignoriert. Mehrere Wörter werden per UND verknüpft — alle müssen auf
-            derselben Seite vorkommen. Mit "Wortanfänge mitsuchen" findet z. B. "surreal" auch
-            "surrealistisch"/"surrealism". Mit "Nur Dateiname/Titel durchsuchen" wird der
-            Volltext übersprungen und nur im Titel/Dateinamen gesucht. Mit "Alle Fundstellen
-            zeigen" erscheinen alle Fundstellen eines Dokuments gruppiert unter diesem einen
-            Dokument statt nur die beste, bis zum einstellbaren Limit pro Dokument (Dokumente
-            mit vielen Fundstellen lassen sich einklappen). Es gibt (noch)
-            keine Wortstamm-Suche, Fuzzy-Suche, Phrasensuche oder ODER-Verknüpfung.</span>
+          <span class="tooltip">Case and accents (é, è, ä …) are always ignored automatically.
+            Several words are AND-combined — all must appear on the same page. Wrap a word in
+            "quotes" for an exact match (e.g. "mol" finds "mol" but not "molar mass" — it still
+            finds "Mol"). "Match word prefixes" makes e.g. "surreal" also find
+            "surrealistisch"/"surrealism". "Filename/title only" skips the full text and searches
+            just the title/filename. "Show all matches" lists every match of a document grouped
+            under that one document instead of only the best, up to an adjustable limit per
+            document (documents with many matches can be collapsed). There is (still) no stemming,
+            fuzzy search, or OR-combination.</span>
         </span>
       </h2>
       <label class="setting-row">
         <input type="checkbox" id="prefixSearchToggle">
-        Wortanfänge mitsuchen (z. B. "surreal" findet auch "surrealistisch")
+        Match word prefixes (e.g. "surreal" also finds "surrealistisch")
       </label>
       <label class="setting-row">
         <input type="checkbox" id="filenameOnlyToggle">
-        Nur Dateiname/Titel durchsuchen (kein Volltext)
+        Filename/title only (skip full text)
       </label>
       <label class="setting-row">
         <input type="checkbox" id="showAllMatchesToggle">
-        Alle Fundstellen zeigen (statt nur die beste pro Dokument)
+        Show all matches (not just the best per document)
       </label>
       <label class="setting-row" id="maxMatchesRow" hidden>
-        Limit pro Dokument:
+        Limit per document:
         <select id="maxMatchesSelect">
           <option value="10">10</option>
           <option value="30">30</option>
           <option value="100">100</option>
-          <option value="0">unbegrenzt</option>
+          <option value="0">unlimited</option>
         </select>
       </label>
     </div>
@@ -121,20 +116,15 @@
 
   <section id="view-library" class="view">
     <div class="searchbar">
-      <select id="libraryTagFilter"><option value="">alle Tags</option></select>
+      <select id="libraryTagFilter"><option value="">Tags</option></select>
       <select id="librarySortSelect">
-        <option value="title">Titel A–Z</option>
-        <option value="added_desc">zuletzt hinzugefügt</option>
-        <option value="year_desc">Jahr (neu zuerst)</option>
-        <option value="year_asc">Jahr (alt zuerst)</option>
+        <option value="title">Title A–Z</option>
+        <option value="added_desc">Recently added</option>
+        <option value="year_desc">Year (newest)</option>
+        <option value="year_asc">Year (oldest)</option>
       </select>
+      <button class="pill" id="libraryReadFilterBtn" data-read-status="">All</button>
       <button id="scanBtnLibrary">Scan</button>
-    </div>
-    <div class="filter-row" id="libraryReadFilterRow">
-      <button class="pill active" data-read-status="">alle</button>
-      <button class="pill" data-read-status="unread">ungelesen</button>
-      <button class="pill" data-read-status="partial">teils gelesen</button>
-      <button class="pill" data-read-status="read">gelesen</button>
     </div>
 
     <main id="libraryResults"></main>

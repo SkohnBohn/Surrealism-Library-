@@ -90,16 +90,35 @@ def _extract_year(title: str) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+_QUOTED_RE = re.compile(r'"([^"]+)"')
+
+
+def _fts_term(t: str, prefix: bool) -> str:
+    t = t.replace('"', '""')
+    if prefix and len(t) >= 3:
+        return '"' + t + '"*'
+    return '"' + t + '"'
+
+
 def _sanitize_fts_query(q: str, prefix: bool = False) -> str:
-    terms = q.strip().split()
-    escaped = []
-    for t in terms:
-        t = t.replace('"', '""')
-        if prefix and len(t) >= 3:
-            escaped.append('"' + t + '"*')
-        else:
-            escaped.append('"' + t + '"')
-    return " ".join(escaped)
+    """Builds an FTS5 MATCH expression. A bare word is matched as its own
+    token, using "prefix" if that setting is on (e.g. "surreal" also matches
+    "surrealistisch"). A "quoted word" is always matched exactly — this is
+    the one bit of search syntax exposed to the user, letting them turn
+    prefix matching off for a single word (e.g. "mol" excludes "molar")
+    without needing to toggle the global setting.
+    """
+    parts = []
+    pos = 0
+    for m in _QUOTED_RE.finditer(q):
+        for t in q[pos:m.start()].split():
+            parts.append(_fts_term(t, prefix))
+        for t in m.group(1).split():
+            parts.append(_fts_term(t, prefix=False))
+        pos = m.end()
+    for t in q[pos:].split():
+        parts.append(_fts_term(t, prefix))
+    return " ".join(parts)
 
 
 @app.get("/api/folders")
@@ -191,7 +210,7 @@ def search(
     max_documents = 50
 
     if q.strip() and _get_setting("filename_only") == "1":
-        needle_terms = _fold(q).split()
+        needle_terms = _fold(q).replace('"', '').split()
         for doc in CONN.execute("SELECT * FROM documents ORDER BY title").fetchall():
             if tag_doc_ids is not None and doc["id"] not in tag_doc_ids:
                 continue

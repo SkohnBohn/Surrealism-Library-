@@ -376,6 +376,15 @@ def remove_tag(doc_id: int, name: str):
     return {"tags": _document_tags(doc_id)}
 
 
+@app.delete("/api/tags/{name}")
+def delete_tag(name: str):
+    """Deletes the tag everywhere (not just from one document) — foreign keys
+    are on, so document_tags rows referencing it are removed automatically."""
+    CONN.execute("DELETE FROM tags WHERE name = ?", (name.strip().lower(),))
+    CONN.commit()
+    return {"ok": True}
+
+
 def _run_ocr_job(doc_id: int, path: Path):
     JOB_STATE["ocr_running"].add(doc_id)
     try:

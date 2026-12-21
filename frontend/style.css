@@ -325,6 +325,14 @@ button {
   cursor: pointer;
 }
 button:hover { border-color: var(--text); }
+/* Buttons and other clickable controls (not ordinary text) shouldn't pick up
+   a text selection on click — only normal body/result text should. */
+button, .tab, .tab-close, .library-link, .read-badge, .ocr-badge, .tag,
+.tag-remove, .match-page, .match-open, .result-collapse, .rename-link,
+.combo-trigger, .combo-option, .combo-clear, .filter-pill, .plus-btn,
+.info-icon, .tint-toggle {
+  user-select: none;
+}
 input[type="text"], select {
   padding: 9px 11px;
   font-size: 14px;
@@ -423,8 +431,9 @@ input[type="text"], select {
   font-size: 11px;
   border: 1px dashed var(--border);
   border-radius: 0;
-  padding: 2px 8px;
-  width: 80px;
+  padding: 2px 6px;
+  width: 54px;
+  text-align: center;
   background: transparent;
 }
 
@@ -494,15 +503,33 @@ input[type="text"], select {
   cursor: pointer;
   padding: 4px 8px 6px;
 }
-.combo-list { max-height: 240px; overflow-y: auto; }
+.combo-list {
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-width: none; /* Firefox */
+}
+.combo-list::-webkit-scrollbar { display: none; } /* WebKit */
 .combo-option {
   font-size: 13px;
   padding: 6px 8px;
   cursor: pointer;
   color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
+.combo-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .combo-option:hover, .combo-option.highlight { background: var(--text); color: var(--bg); }
-.combo-option.selected { font-weight: 600; }
+.combo-option.selected .combo-option-label { font-weight: 600; }
+.combo-option-delete {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  opacity: 0.6;
+}
+.combo-option-delete:hover { opacity: 1; }
+.combo-option:hover .combo-option-delete, .combo-option.highlight .combo-option-delete { color: var(--bg); }
 .combo-empty { font-size: 12px; color: var(--text-muted); padding: 6px 8px; }
 
 /* small floating tag-name suggestions under the "+ tag" input */

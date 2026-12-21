@@ -353,7 +353,8 @@ async function refreshTags() {
 
 // ---------- custom dropdown (Obsidian quick-switcher style), wraps a native
 // <select> so all existing value/change-event code keeps working unchanged ----------
-function enhanceSelect(selectEl) {
+function enhanceSelect(selectEl, opts = {}) {
+  const { deletable = false } = opts;
   const wrap = document.createElement("div");
   wrap.className = "combo";
   const trigger = document.createElement("button");
@@ -416,8 +417,30 @@ function enhanceSelect(selectEl) {
       const item = document.createElement("div");
       item.className = "combo-option" + (opt.value === selectEl.value ? " selected" : "") + (first ? " highlight" : "");
       item.dataset.value = opt.value;
-      item.textContent = opt.text;
+      const label = document.createElement("span");
+      label.className = "combo-option-label";
+      label.textContent = opt.text;
+      item.appendChild(label);
       item.addEventListener("mousedown", (e) => { e.preventDefault(); selectOption(opt); });
+      if (deletable) {
+        const del = document.createElement("span");
+        del.className = "combo-option-delete";
+        del.textContent = "×";
+        del.title = `Delete tag "${opt.value}"`;
+        del.addEventListener("mousedown", async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          await api(`/api/tags/${encodeURIComponent(opt.value)}`, { method: "DELETE" });
+          if (selectEl.value === opt.value) {
+            selectEl.value = "";
+            syncTrigger();
+            selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          await refreshTags();
+          renderList(filterText);
+        });
+        item.appendChild(del);
+      }
       list.appendChild(item);
       first = false;
     }
@@ -513,8 +536,8 @@ function renderResults(containerEl, results) {
       <div class="result-head">
         <div>
           ${collapsible ? `<span class="result-collapse" data-action="toggle-collapse">${collapsed ? "▸" : "▾"}</span>` : ""}
-          <span class="result-title filename-text" data-action="open">${escapeHtml(filenameStem(r.filename))}</span>
-          <span class="match-open" data-action="open-at-page" data-page="1" data-filename="${escapeHtml(r.filename)}" title="Open in tab">○</span>
+          <span class="result-title filename-text" data-action="open-tab" data-filename="${escapeHtml(r.filename)}" title="Open in tab">${escapeHtml(filenameStem(r.filename))}</span>
+          <span class="match-open" data-action="open-external" title="Open externally">○</span>
         </div>
         <span class="read-badge read-${r.read_status}" data-action="cycle-read" title="Click to change">${READ_LABELS[r.read_status]}</span>
       </div>
@@ -594,7 +617,9 @@ function wireResultList(containerEl, refreshFn, getQuery) {
     const docEl = actionEl.closest(".result");
     const id = docEl.dataset.id;
 
-    if (action === "open") {
+    if (action === "open-tab") {
+      openPdfTab(id, 1, actionEl.dataset.filename);
+    } else if (action === "open-external") {
       await api(`/api/documents/${id}/open`, { method: "POST" });
     } else if (action === "toggle-collapse") {
       const matchList = docEl.querySelector(".match-list");
@@ -734,8 +759,11 @@ wireResultList(resultsEl, runSearch, () => queryInput.value);
 wireResultList(libraryResultsEl, runLibrary, () => "");
 wireResultList(ocrResultsEl, runOcrTab, () => "");
 
-for (const sel of [tagFilter, libraryTagFilter, librarySortSelect, maxMatchesSelect]) {
+for (const sel of [librarySortSelect, maxMatchesSelect]) {
   enhanceSelect(sel);
+}
+for (const sel of [tagFilter, libraryTagFilter]) {
+  enhanceSelect(sel, { deletable: true });
 }
 
 // ---------- PDF tabs ----------
@@ -1138,15 +1166,15 @@ function hidePdfLoading(docId) {
   document.getElementById(`pdf-loading-${docId}`)?.setAttribute("hidden", "");
 }
 
-// Rebuilds the page list at a new zoom level: discards whatever is currently
-// rendered and goes back to lazy placeholders at the new size, since re-rendering
-// every page at once would be slow for long documents. Scroll position keeps
-// whatever point was under the cursor exactly where it was on screen (not just
-// scaled proportionally from the top, which drifts toward re-centering the page
-// whenever the cursor wasn't at the very top). The page(s) now on screen are
-// rendered right away (not left to the IntersectionObserver's own, slightly
-// delayed callback) with a small loading badge up until they're ready, so
-// zooming never shows an empty gap for a moment.
+// Rebuilds the page list at a new zoom level. The page(s) now on screen are
+// rendered into a new, still-detached container first; only once those are
+// ready does it swap the old content out for the new, in one synchronous DOM
+// mutation together with the new scroll position — so the old (still
+// correctly CSS-scaled, via the live pinch transform) page never disappears
+// or jumps before the crisp new one is ready to take its place. Scroll
+// position keeps whatever point was under the cursor exactly where it was on
+// screen (not just scaled proportionally from the top, which drifts toward
+// re-centering the page whenever the cursor wasn't at the very top).
 function rebuildPdfPagesAtZoom(docId) {
   const entry = openPdfDocs.get(docId);
   if (!entry) return;
@@ -1154,11 +1182,14 @@ function rebuildPdfPagesAtZoom(docId) {
   const k = entry.vp1 ? (entry.vp1.width * entry.zoom) / (entry.slots[0]?.offsetWidth || 1) : 1;
   const oldScrollTop = scrollEl.scrollTop;
   const oldScrollLeft = scrollEl.scrollLeft;
+  const oldPagesEl = entry.pagesEl;
 
   entry.observer.disconnect();
-  entry.pagesEl.innerHTML = "";
-  entry.rendered = new Map();
-  entry.slots = [];
+
+  const newPagesEl = document.createElement("div");
+  newPagesEl.className = oldPagesEl.className;
+  newPagesEl.id = oldPagesEl.id;
+  const newSlots = [];
 
   const width = entry.vp1.width * entry.zoom;
   const height = entry.vp1.height * entry.zoom;
@@ -1167,7 +1198,6 @@ function rebuildPdfPagesAtZoom(docId) {
       if (e.isIntersecting) renderSlot(docId, parseInt(e.target.dataset.page, 10));
     }
   }, { root: scrollEl, rootMargin: "1000px 0px" });
-  entry.observer = observer;
 
   for (let p = 1; p <= entry.numPages; p++) {
     const slot = document.createElement("div");
@@ -1175,24 +1205,36 @@ function rebuildPdfPagesAtZoom(docId) {
     slot.dataset.page = p;
     slot.style.width = `${width}px`;
     slot.style.height = `${height}px`;
-    entry.pagesEl.appendChild(slot);
-    entry.slots.push(slot);
-    observer.observe(slot);
+    newPagesEl.appendChild(slot);
+    newSlots.push(slot);
+    observer.observe(slot); // harmless while newPagesEl isn't attached yet
   }
 
-  const newScrollTop = (entry.zoomAnchorDocY != null)
+  const newScrollTop = Math.max(0, (entry.zoomAnchorDocY != null)
     ? entry.zoomAnchorDocY * (k || 1) - entry.zoomAnchorViewportY
-    : oldScrollTop * (k || 1);
-  scrollEl.scrollTop = Math.max(0, newScrollTop);
-  const newScrollLeft = (entry.zoomAnchorDocX != null)
+    : oldScrollTop * (k || 1));
+  const newScrollLeft = Math.max(0, (entry.zoomAnchorDocX != null)
     ? entry.zoomAnchorDocX * (k || 1) - entry.zoomAnchorViewportX
-    : oldScrollLeft * (k || 1);
-  scrollEl.scrollLeft = Math.max(0, newScrollLeft);
+    : oldScrollLeft * (k || 1));
+
+  entry.pagesEl = newPagesEl;
+  entry.slots = newSlots;
+  entry.rendered = new Map();
+  entry.observer = observer;
 
   showPdfLoading(docId);
-  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(scrollEl.scrollTop / height) + 1));
+  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(oldScrollTop / height) + 1));
   const toForce = [visiblePage - 1, visiblePage, visiblePage + 1].filter(p => p >= 1 && p <= entry.numPages);
-  Promise.all(toForce.map(p => renderSlot(docId, p))).then(() => hidePdfLoading(docId));
+  Promise.all(toForce.map(p => renderSlot(docId, p))).then(() => {
+    // Atomic swap: remove the old (still live, still correctly scaled)
+    // content and apply the new scroll position in the same synchronous
+    // block, so there's no frame in between showing a blank gap or the
+    // wrong scroll offset.
+    oldPagesEl.replaceWith(newPagesEl);
+    scrollEl.scrollTop = newScrollTop;
+    scrollEl.scrollLeft = newScrollLeft;
+    hidePdfLoading(docId);
+  });
 }
 
 function setZoom(docId, newZoom) {
@@ -1200,7 +1242,14 @@ function setZoom(docId, newZoom) {
   if (!entry) return;
   newZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, newZoom));
   entry.liveZoom = newZoom;
-  if (Math.abs(newZoom - entry.zoom) < 0.001) return;
+  if (Math.abs(newZoom - entry.zoom) < 0.001) {
+    // Clamped back to the zoom already on screen (e.g. pinching past
+    // ZOOM_MIN/MAX) — no rebuild will run to clear the live gesture's CSS
+    // transform, so clear it here instead or the page stays visually
+    // scaled off from its real size.
+    entry.pagesEl.style.transform = "";
+    return;
+  }
   entry.zoom = newZoom;
   rebuildPdfPagesAtZoom(docId);
 }
@@ -1240,7 +1289,10 @@ function wheelZoomHandler(docId) {
 
     clearTimeout(entry.zoomCommitTimer);
     entry.zoomCommitTimer = setTimeout(() => {
-      entry.pagesEl.style.transform = "";
+      // Leave the live CSS transform in place — rebuildPdfPagesAtZoom (via
+      // setZoom) discards this exact element once the crisp re-render is
+      // ready, so clearing it here would just show the page snap back to
+      // its un-scaled size for a moment first.
       setZoom(docId, entry.liveZoom);
     }, ZOOM_COMMIT_DELAY);
   };

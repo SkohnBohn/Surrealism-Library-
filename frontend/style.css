@@ -94,6 +94,13 @@ body {
   align-items: center;
   gap: 18px;
   padding: 18px 0;
+  /* fit-content + auto margins center the block when it's narrower than the
+     scroll area, same as align-items:center did — but once zoomed pages are
+     wider than the viewport, this still anchors at the content's true left
+     edge instead of overflowing symmetrically past both sides, half of it
+     unreachable by scrolling (the classic centered-overflow trap). */
+  width: fit-content;
+  margin: 0 auto;
 }
 .pdf-status { color: var(--text-muted); font-size: 14px; padding: 40px; }
 .pdf-page-slot { flex: none; position: relative; }

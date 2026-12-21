@@ -824,6 +824,7 @@ function rebuildPdfPagesAtZoom(docId) {
   const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
   const k = entry.vp1 ? (entry.vp1.width * entry.zoom) / (entry.slots[0]?.offsetWidth || 1) : 1;
   const oldScrollTop = scrollEl.scrollTop;
+  const oldScrollLeft = scrollEl.scrollLeft;
 
   entry.observer.disconnect();
   entry.pagesEl.innerHTML = "";
@@ -854,6 +855,10 @@ function rebuildPdfPagesAtZoom(docId) {
     ? entry.zoomAnchorDocY * (k || 1) - entry.zoomAnchorViewportY
     : oldScrollTop * (k || 1);
   scrollEl.scrollTop = Math.max(0, newScrollTop);
+  const newScrollLeft = (entry.zoomAnchorDocX != null)
+    ? entry.zoomAnchorDocX * (k || 1) - entry.zoomAnchorViewportX
+    : oldScrollLeft * (k || 1);
+  scrollEl.scrollLeft = Math.max(0, newScrollLeft);
 
   showPdfLoading(docId);
   const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(scrollEl.scrollTop / height) + 1));
@@ -884,9 +889,18 @@ function wheelZoomHandler(docId) {
     if (!entry) return;
     const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
     const rect = scrollEl.getBoundingClientRect();
-    const originX = e.clientX - rect.left;
+    // transform-origin is relative to .pagesEl's own box, i.e. document space
+    // (scroll position + viewport offset) on both axes — using the viewport
+    // offset alone for X was the bug: it only matched Y by coincidence while
+    // scrollLeft was 0, so zooming into content that needed horizontal
+    // scroll (e.g. a word on the right of a wide page) zoomed around the
+    // wrong point and then jumped on commit.
+    const viewportX = e.clientX - rect.left;
     const viewportY = e.clientY - rect.top;
+    const originX = viewportX + scrollEl.scrollLeft;
     const originY = viewportY + scrollEl.scrollTop;
+    entry.zoomAnchorDocX = originX;
+    entry.zoomAnchorViewportX = viewportX;
     entry.zoomAnchorDocY = originY;
     entry.zoomAnchorViewportY = viewportY;
 

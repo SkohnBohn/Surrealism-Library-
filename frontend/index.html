@@ -24,6 +24,20 @@
     </div>
 
     <div class="panel">
+      <div class="library-link" data-action="goto-ocr">
+        <span class="library-link-title">OCR</span>
+        <span class="library-link-sub" id="ocr-link-sub">–</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="library-link" data-action="goto-settings">
+        <span class="library-link-title">Sucheinstellungen</span>
+        <span class="library-link-sub">Filter &amp; Suchregeln</span>
+      </div>
+    </div>
+
+    <div class="panel">
       <h2>Ordner</h2>
       <div id="folderList" class="folder-list"></div>
       <div class="panel-row">
@@ -39,19 +53,36 @@
       </div>
       <div class="muted" id="scan-info"></div>
     </div>
+  </section>
 
+  <section id="view-search" class="view">
+    <div class="searchbar">
+      <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
+      <select id="tagFilter"><option value="">alle Tags</option></select>
+      <button id="scanBtn">Ordner scannen</button>
+    </div>
+    <div class="filter-row" id="readFilterRow">
+      <button class="pill active" data-read-status="">alle</button>
+      <button class="pill" data-read-status="unread">ungelesen</button>
+      <button class="pill" data-read-status="partial">teils gelesen</button>
+      <button class="pill" data-read-status="read">gelesen</button>
+    </div>
+
+    <main id="results"></main>
+  </section>
+
+  <section id="view-ocr" class="view">
     <div class="panel">
-      <h2>OCR</h2>
       <div class="panel-row">
-        <span id="ocr-count">0 Dokumente brauchen OCR</span>
-        <div class="panel-row-buttons">
-          <button data-action="goto-search" data-filter="ocr_status=needed">Anzeigen</button>
-          <button id="ocrBatchBtn">OCR für alle starten</button>
-        </div>
+        <span id="ocr-count">0 Dokument(e) brauchen OCR</span>
+        <button id="ocrBatchBtn">OCR für alle starten</button>
       </div>
       <div class="muted" id="ocr-info"></div>
     </div>
+    <main id="ocrResults"></main>
+  </section>
 
+  <section id="view-settings" class="view">
     <div class="panel">
       <h2>Sucheinstellungen
         <span class="info-icon" tabindex="0">ⓘ
@@ -88,22 +119,6 @@
         </select>
       </label>
     </div>
-  </section>
-
-  <section id="view-search" class="view">
-    <div class="searchbar">
-      <input id="query" type="text" placeholder="Volltextsuche…" autofocus>
-      <select id="tagFilter"><option value="">alle Tags</option></select>
-      <button id="scanBtn">Ordner scannen</button>
-    </div>
-    <div class="filter-row" id="readFilterRow">
-      <button class="pill active" data-read-status="">alle</button>
-      <button class="pill" data-read-status="unread">ungelesen</button>
-      <button class="pill" data-read-status="partial">teils gelesen</button>
-      <button class="pill" data-read-status="read">gelesen</button>
-    </div>
-
-    <main id="results"></main>
   </section>
 
   <section id="view-library" class="view">

@@ -16,7 +16,6 @@ const COLLAPSE_THRESHOLD = 5;
 let debounceTimer = null;
 let statusPollTimer = null;
 let readStatusFilter = "";
-let ocrStatusFilter = "";
 
 const READ_LABELS = { unread: "ungelesen", partial: "teils gelesen", read: "gelesen" };
 const READ_ORDER = ["unread", "partial", "read"];
@@ -37,12 +36,15 @@ function escapeHtml(s) {
   }[c]));
 }
 
-// ---------- tab system (Übersicht, Suche, PDF-Tabs) + Ctrl+Tab switching ----------
+// ---------- tab system (Übersicht, Suche, Bibliothek/OCR/Settings, PDF-Tabs) + Ctrl+Tab ----------
 const tabBar = document.getElementById("tabBar");
 const pdfViewsContainer = document.getElementById("pdfViewsContainer");
+const ocrResultsEl = document.getElementById("ocrResults");
+// Home and Suche are fixed and always stay rightmost; every other tab
+// (Bibliothek, OCR, Sucheinstellungen, PDF tabs) is opened on demand and
+// inserted just to their left, closable like a browser tab.
 let tabs = [
   { id: "home", icon: "home", title: "Übersicht", closable: false },
-  { id: "library", label: "Bibliothek", closable: false },
   { id: "search", icon: "search", title: "Suche", closable: false },
 ];
 let activeTabId = "home";
@@ -65,13 +67,46 @@ function showView(id) {
   if (id === "home") refreshHome();
   if (id === "search") runSearch();
   if (id === "library") runLibrary();
+  if (id === "ocr") runOcrTab();
+  if (id === "settings") refreshSettings();
+}
+
+// Opens (or focuses, if already open) a tab backed by one of the static view
+// sections in index.html (Bibliothek/OCR/Sucheinstellungen) — inserted just
+// before the fixed Home/Suche tabs so those two always stay rightmost.
+function openStaticTab(id, label) {
+  if (!tabs.find(t => t.id === id)) {
+    tabs.splice(tabs.findIndex(t => t.id === "home"), 0, { id, label, closable: true });
+  }
+  showView(id);
+}
+
+function closeTab(tabId) {
+  const idx = tabs.findIndex(t => t.id === tabId);
+  if (idx === -1) return;
+  const tab = tabs[idx];
+  const wasActive = activeTabId === tabId;
+  tabs.splice(idx, 1);
+  if (tab.docId !== undefined) {
+    document.getElementById(`view-${tabId}`)?.remove();
+    const entry = openPdfDocs.get(tab.docId);
+    if (entry?.observer) entry.observer.disconnect();
+    if (entry?.zoomCommitTimer) clearTimeout(entry.zoomCommitTimer);
+    if (entry?.pdf) entry.pdf.destroy();
+    openPdfDocs.delete(tab.docId);
+  }
+  if (wasActive) {
+    showView(tabs[Math.max(0, idx - 1)].id);
+  } else {
+    renderTabBar();
+  }
 }
 
 tabBar.addEventListener("click", (e) => {
   const closeId = e.target.dataset.closeTab;
   if (closeId) {
     e.stopPropagation();
-    closePdfTab(closeId);
+    closeTab(closeId);
     return;
   }
   const tabEl = e.target.closest("[data-tab-id]");
@@ -89,19 +124,12 @@ window.addEventListener("keydown", (e) => {
 
 document.body.addEventListener("click", (e) => {
   if (e.target.closest('[data-action="goto-library"]')) {
-    showView("library");
-    return;
+    openStaticTab("library", "Bibliothek");
+  } else if (e.target.closest('[data-action="goto-ocr"]')) {
+    openStaticTab("ocr", "OCR");
+  } else if (e.target.closest('[data-action="goto-settings"]')) {
+    openStaticTab("settings", "Sucheinstellungen");
   }
-  const gotoEl = e.target.closest('[data-action="goto-search"]');
-  if (!gotoEl) return;
-  const filter = gotoEl.dataset.filter || "";
-  readStatusFilter = "";
-  ocrStatusFilter = "";
-  if (filter.startsWith("read_status=")) readStatusFilter = filter.split("=")[1];
-  if (filter.startsWith("ocr_status=")) ocrStatusFilter = filter.split("=")[1];
-  document.querySelectorAll("#readFilterRow .pill").forEach(p =>
-    p.classList.toggle("active", p.dataset.readStatus === readStatusFilter));
-  showView("search");
 });
 
 function ensureStatusPoll(s) {
@@ -112,13 +140,10 @@ function ensureStatusPoll(s) {
         clearInterval(statusPollTimer);
         statusPollTimer = null;
       }
-      if (activeTabId === "search") {
-        runSearch();
-      } else if (activeTabId === "library") {
-        runLibrary();
-      } else {
-        refreshHome();
-      }
+      if (activeTabId === "search") runSearch();
+      else if (activeTabId === "library") runLibrary();
+      else if (activeTabId === "ocr") runOcrTab();
+      else refreshHome();
     }, 1500);
   }
 }
@@ -127,10 +152,10 @@ function ensureStatusPoll(s) {
 async function refreshHome() {
   const s = await api("/api/status");
   document.getElementById("library-link-sub").textContent = `${s.total_documents} Dokument(e)`;
+  document.getElementById("ocr-link-sub").textContent = `${s.needs_ocr} brauchen OCR`;
   const { folders } = await api("/api/folders");
   document.getElementById("folderList").innerHTML = folders
     .map(f => `<div class="folder-row"><code>${escapeHtml(f)}</code></div>`).join("");
-  document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokument(e) brauchen OCR`;
   const info = document.getElementById("scan-info");
   if (s.scanning) {
     info.textContent = "scanne…";
@@ -139,6 +164,13 @@ async function refreshHome() {
   } else {
     info.textContent = "";
   }
+  ensureStatusPoll(s);
+}
+
+// ---------- OCR tab ----------
+async function runOcrTab() {
+  const s = await api("/api/status");
+  document.getElementById("ocr-count").textContent = `${s.needs_ocr} Dokument(e) brauchen OCR`;
   const ocrInfo = document.getElementById("ocr-info");
   const progressEntries = Object.values(s.ocr_progress || {});
   if (progressEntries.length) {
@@ -153,9 +185,18 @@ async function refreshHome() {
   } else {
     ocrInfo.innerHTML = "";
   }
-
   ensureStatusPoll(s);
 
+  // Browse mode (no query), filtered down to documents OCR still cares about —
+  // needing it, currently running, or failed — so this stays a worklist
+  // instead of a full copy of the library.
+  const { results } = await api("/api/search?sort=title");
+  const relevant = results.filter(r => r.ocr_status && r.ocr_status !== "not_needed" && r.ocr_status !== "done");
+  renderResults(ocrResultsEl, relevant);
+}
+
+// ---------- settings tab ----------
+async function refreshSettings() {
   const settings = await api("/api/settings");
   prefixSearchToggle.checked = settings.prefix_search === "1";
   filenameOnlyToggle.checked = settings.filename_only === "1";
@@ -198,7 +239,7 @@ maxMatchesSelect.addEventListener("change", async () => {
 
 document.getElementById("ocrBatchBtn").addEventListener("click", async () => {
   await api("/api/ocr/batch", { method: "POST" });
-  refreshHome();
+  runOcrTab();
 });
 
 const addFolderBtn = document.getElementById("addFolderBtn");
@@ -332,7 +373,6 @@ async function runSearch() {
   if (q) params.set("q", q);
   if (tag) params.set("tag", tag);
   if (readStatusFilter) params.set("read_status", readStatusFilter);
-  if (ocrStatusFilter) params.set("ocr_status", ocrStatusFilter);
   const { results } = await api("/api/search?" + params.toString());
   renderResults(resultsEl, results);
   if (!statusPollTimer) ensureStatusPoll(await api("/api/status"));
@@ -466,6 +506,7 @@ function wireResultList(containerEl, refreshFn, getQuery) {
 
 wireResultList(resultsEl, runSearch, () => queryInput.value);
 wireResultList(libraryResultsEl, runLibrary, () => "");
+wireResultList(ocrResultsEl, runOcrTab, () => "");
 
 // ---------- PDF tabs ----------
 // Pages render lazily (only once scrolled near) via IntersectionObserver.
@@ -645,7 +686,7 @@ function wheelZoomHandler(docId) {
 async function openPdfTab(docId, page, filename) {
   const tabId = `pdf-${docId}`;
   if (!tabs.find(t => t.id === tabId)) {
-    tabs.push({ id: tabId, label: filenameStem(filename), closable: true, docId });
+    tabs.splice(tabs.findIndex(t => t.id === "home"), 0, { id: tabId, label: filenameStem(filename), closable: true, docId });
     const section = document.createElement("section");
     section.className = "view pdf-view";
     section.id = `view-${tabId}`;
@@ -698,25 +739,6 @@ async function openPdfTab(docId, page, filename) {
 
   const target = Math.min(Math.max(page, 1), entry.slots.length);
   entry.slots[target - 1].scrollIntoView({ block: "start" });
-}
-
-function closePdfTab(tabId) {
-  const idx = tabs.findIndex(t => t.id === tabId);
-  if (idx === -1) return;
-  const docId = tabs[idx].docId;
-  const wasActive = activeTabId === tabId;
-  tabs.splice(idx, 1);
-  document.getElementById(`view-${tabId}`)?.remove();
-  const entry = openPdfDocs.get(docId);
-  if (entry?.observer) entry.observer.disconnect();
-  if (entry?.zoomCommitTimer) clearTimeout(entry.zoomCommitTimer);
-  if (entry?.pdf) entry.pdf.destroy();
-  openPdfDocs.delete(docId);
-  if (wasActive) {
-    showView(tabs[Math.max(0, idx - 1)].id);
-  } else {
-    renderTabBar();
-  }
 }
 
 (async function init() {

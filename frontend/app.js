@@ -866,7 +866,20 @@ async function renderPdfPage(pdf, pageNum, scale) {
 
 async function renderSlot(docId, pageNum) {
   const entry = openPdfDocs.get(docId);
-  if (!entry || entry.rendered.has(pageNum)) return;
+  if (!entry) return;
+  // Already rendered at the zoom level that's current right now — nothing
+  // to do (this is what makes the function safe to call again after a zoom
+  // change: a page rendered at a now-stale zoom is refreshed, one already
+  // current is left alone).
+  if (entry.renderedZoom.get(pageNum) === entry.zoom) return;
+  const oldSlot = entry.slots[pageNum - 1];
+  // A page being re-rendered (not rendered for the first time) necessarily
+  // gets new DOM nodes, which would silently drop a selection living in its
+  // old text layer — capture the selected text first so it can be restored
+  // in the new one below.
+  const sel = window.getSelection();
+  const selText = (sel && sel.rangeCount && sel.anchorNode && oldSlot?.contains(sel.anchorNode))
+    ? sel.toString() : null;
   entry.rendered.set(pageNum, null); // mark in-flight so it isn't rendered twice
   const wrapper = await renderPdfPage(entry.pdf, pageNum, BASE_SCALE * entry.zoom);
   const slot = entry.slots[pageNum - 1];
@@ -876,6 +889,8 @@ async function renderSlot(docId, pageNum) {
   slot.replaceWith(wrapper);
   entry.slots[pageNum - 1] = wrapper;
   entry.rendered.set(pageNum, wrapper);
+  entry.renderedZoom.set(pageNum, entry.zoom);
+  if (selText) selectMatchOnPage(wrapper, foldText(selText));
 }
 
 // ---------- in-PDF find (Cmd+F) ----------
@@ -1188,75 +1203,59 @@ function hidePdfLoading(docId) {
   document.getElementById(`pdf-loading-${docId}`)?.setAttribute("hidden", "");
 }
 
-// Rebuilds the page list at a new zoom level. The page(s) now on screen are
-// rendered into a new, still-detached container first; only once those are
-// ready does it swap the old content out for the new, in one synchronous DOM
-// mutation together with the new scroll position — so the old (still
-// correctly CSS-scaled, via the live pinch transform) page never disappears
-// or jumps before the crisp new one is ready to take its place. Scroll
-// position keeps whatever point was under the cursor exactly where it was on
-// screen (not just scaled proportionally from the top, which drifts toward
-// re-centering the page whenever the cursor wasn't at the very top).
-function rebuildPdfPagesAtZoom(docId) {
+// Applies a new zoom level to the page list already on screen: every slot
+// (rendered page or still-empty placeholder) is just resized in place,
+// nothing is ever torn down and rebuilt. That's what makes this safe for an
+// active text selection (anywhere except a page that itself needs a crisp
+// re-render — and that case restores the same selection, see renderSlot)
+// and for the scroll position (a page already rendered keeps showing its
+// current pixels, scaled to its new box with a per-page CSS transform, so
+// there's nothing to visually snap back to before the freshly rendered
+// version is ready — exactly the same idea the live pinch-gesture preview
+// below already uses, just kept in place past the gesture instead of
+// being torn down at commit time).
+function rebuildPdfPagesAtZoom(docId, oldZoom) {
   const entry = openPdfDocs.get(docId);
   if (!entry) return;
   const scrollEl = document.getElementById(`pdf-scroll-${docId}`);
-  const k = entry.vp1 ? (entry.vp1.width * entry.zoom) / (entry.slots[0]?.offsetWidth || 1) : 1;
+  const k = entry.zoom / oldZoom;
   const oldScrollTop = scrollEl.scrollTop;
   const oldScrollLeft = scrollEl.scrollLeft;
-  const oldPagesEl = entry.pagesEl;
-
-  entry.observer.disconnect();
-
-  const newPagesEl = document.createElement("div");
-  newPagesEl.className = oldPagesEl.className;
-  newPagesEl.id = oldPagesEl.id;
-  const newSlots = [];
-
   const width = entry.vp1.width * entry.zoom;
   const height = entry.vp1.height * entry.zoom;
-  const observer = new IntersectionObserver((entries) => {
-    for (const e of entries) {
-      if (e.isIntersecting) renderSlot(docId, parseInt(e.target.dataset.page, 10));
-    }
-  }, { root: scrollEl, rootMargin: "1000px 0px" });
 
   for (let p = 1; p <= entry.numPages; p++) {
-    const slot = document.createElement("div");
-    slot.className = "pdf-page-slot";
-    slot.dataset.page = p;
-    slot.style.width = `${width}px`;
-    slot.style.height = `${height}px`;
-    newPagesEl.appendChild(slot);
-    newSlots.push(slot);
-    observer.observe(slot); // harmless while newPagesEl isn't attached yet
+    const el = entry.slots[p - 1];
+    if (entry.rendered.get(p)) {
+      // Already has real pixels at the old resolution — keep them looking
+      // right at the new box size until renderSlot (below, for the pages
+      // now visible; lazily via the IntersectionObserver for the rest, once
+      // they're scrolled to) replaces it with a freshly rendered one.
+      el.style.transformOrigin = "0 0";
+      el.style.transform = `scale(${1 / k})`;
+    }
+    el.style.width = `${width}px`;
+    el.style.height = `${height}px`;
   }
+  // The whole-list live-gesture preview transform is superseded by the
+  // per-page ones just applied above — both at once would compound into a
+  // visible jump, so this is cleared in the same synchronous pass.
+  entry.pagesEl.style.transform = "";
+  entry.pagesEl.style.transformOrigin = "";
 
   const newScrollTop = Math.max(0, (entry.zoomAnchorDocY != null)
-    ? entry.zoomAnchorDocY * (k || 1) - entry.zoomAnchorViewportY
-    : oldScrollTop * (k || 1));
+    ? entry.zoomAnchorDocY * k - entry.zoomAnchorViewportY
+    : oldScrollTop * k);
   const newScrollLeft = Math.max(0, (entry.zoomAnchorDocX != null)
-    ? entry.zoomAnchorDocX * (k || 1) - entry.zoomAnchorViewportX
-    : oldScrollLeft * (k || 1));
-
-  entry.pagesEl = newPagesEl;
-  entry.slots = newSlots;
-  entry.rendered = new Map();
-  entry.observer = observer;
+    ? entry.zoomAnchorDocX * k - entry.zoomAnchorViewportX
+    : oldScrollLeft * k);
+  scrollEl.scrollTop = newScrollTop;
+  scrollEl.scrollLeft = newScrollLeft;
 
   showPdfLoading(docId);
-  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(oldScrollTop / height) + 1));
-  const toForce = [visiblePage - 1, visiblePage, visiblePage + 1].filter(p => p >= 1 && p <= entry.numPages);
-  Promise.all(toForce.map(p => renderSlot(docId, p))).then(() => {
-    // Atomic swap: remove the old (still live, still correctly scaled)
-    // content and apply the new scroll position in the same synchronous
-    // block, so there's no frame in between showing a blank gap or the
-    // wrong scroll offset.
-    oldPagesEl.replaceWith(newPagesEl);
-    scrollEl.scrollTop = newScrollTop;
-    scrollEl.scrollLeft = newScrollLeft;
-    hidePdfLoading(docId);
-  });
+  const visiblePage = Math.min(entry.numPages, Math.max(1, Math.round(newScrollTop / height) + 1));
+  const toRefresh = [visiblePage - 1, visiblePage, visiblePage + 1].filter(p => p >= 1 && p <= entry.numPages);
+  Promise.all(toRefresh.map(p => renderSlot(docId, p))).then(() => hidePdfLoading(docId));
 }
 
 function setZoom(docId, newZoom) {
@@ -1272,8 +1271,9 @@ function setZoom(docId, newZoom) {
     entry.pagesEl.style.transform = "";
     return;
   }
+  const oldZoom = entry.zoom;
   entry.zoom = newZoom;
-  rebuildPdfPagesAtZoom(docId);
+  rebuildPdfPagesAtZoom(docId, oldZoom);
 }
 
 // Trackpad pinch fires a rapid stream of wheel events with ctrlKey set. Rebuilding
@@ -1368,7 +1368,7 @@ async function openPdfTab(docId, page, filename, snippetText = "") {
   let entry = openPdfDocs.get(docId);
   if (!entry) {
     showPdfLoading(docId);
-    entry = { rendered: new Map(), slots: [], zoom: 1, liveZoom: 1 };
+    entry = { rendered: new Map(), renderedZoom: new Map(), slots: [], zoom: 1, liveZoom: 1 };
     openPdfDocs.set(docId, entry);
     const pdf = await pdfjsLib.getDocument(`/api/documents/${docId}/file`).promise;
     entry.pdf = pdf;

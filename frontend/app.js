@@ -802,6 +802,7 @@ tintToggleBtn.addEventListener("click", () => {
     const pageNums = Array.from(entry.rendered.keys());
     for (const pageNum of pageNums) {
       entry.rendered.delete(pageNum);
+      entry.renderedZoom.delete(pageNum); // force renderSlot to redraw despite an unchanged zoom
       renderSlot(docId, pageNum);
     }
   }
